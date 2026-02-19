@@ -3,6 +3,7 @@ import '../models/plugin.dart';
 import '../models/media_file.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class SystemOptimizerPlugin extends Plugin {
   // Các tùy chọn tối ưu hóa hệ thống
@@ -84,6 +85,8 @@ class SystemOptimizerPlugin extends Plugin {
         await cacheDir.create();
         debugPrint('Đã xóa cache thành công');
       }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('recent_files');
     } catch (e) {
       debugPrint('Lỗi khi xóa cache: $e');
     }

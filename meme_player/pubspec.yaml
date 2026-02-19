@@ -19,6 +19,8 @@ dependencies:
   provider: any
   shared_preferences: any
   window_manager: any
+  url_launcher: any
+  video_thumbnail: any
 
 dev_dependencies:
   flutter_test:

@@ -10,7 +10,6 @@
     <string name="action_search">Tìm kiếm</string>
     <string name="action_about">Về ứng dụng</string>
     
-    <!-- Settings -->
     <string name="settings_appearance">Giao diện</string>
     <string name="settings_dark_mode">Chế độ tối</string>
     <string name="settings_plugins">Plugins</string>
@@ -19,4 +18,7 @@
     <string name="settings_audio_enhancer">Nâng cao chất lượng âm thanh</string>
     <string name="settings_storage">Lưu trữ</string>
     <string name="settings_clear_cache">Xóa cache</string>
+    <string name="settings_user_guide">Hướng dẫn sử dụng</string>
+    <string name="user_guide_title">Hướng dẫn sử dụng Meme Player</string>
+    <string name="user_guide_text">1. Mở video hoặc GIF từ trình quản lý tệp, chọn Meme Player.\n2. Vuốt ngang để tua nhanh/chậm video, vuốt dọc bên trái để chỉnh sáng, bên phải để chỉnh âm lượng.\n3. Dùng thanh thời gian và thumbnail để chọn chính xác khung hình.\n4. Dùng các nút +/- và preset để đổi tốc độ phát, âm lượng sẽ tự cân bằng theo tốc độ.\n5. Bấm \"Chọn phụ đề\" để chọn file .srt, giữ lâu vùng phụ đề để bật/tắt phụ đề.\n6. Vào tab Cài đặt để bật chế độ tối, tự động hiển thị phụ đề, cử chỉ nâng cao video và âm thanh.</string>
 </resources>

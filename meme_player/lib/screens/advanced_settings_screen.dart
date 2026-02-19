@@ -199,18 +199,18 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
   }
   
   Widget _buildAppInfo() {
-    return Card(
+    return const Card(
       child: Column(
         children: [
           ListTile(
-            leading: const Icon(Icons.info),
-            title: const Text('Phiên bản'),
-            subtitle: const Text('Meme Player v1.0.0'),
+            leading: Icon(Icons.info),
+            title: Text('Phiên bản'),
+            subtitle: Text('Meme Player v1.0.0'),
           ),
           ListTile(
-            leading: const Icon(Icons.code),
-            title: const Text('Nhà phát triển'),
-            subtitle: const Text('Meme Player Team'),
+            leading: Icon(Icons.code),
+            title: Text('Nhà phát triển'),
+            subtitle: Text('Meme Player Team'),
           ),
         ],
       ),

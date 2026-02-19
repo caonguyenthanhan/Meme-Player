@@ -1,5 +1,6 @@
 package com.example.memeplayer.fragments
 
+import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -7,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.Switch
 import android.widget.Toast
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.Fragment
 import com.example.memeplayer.R
 
@@ -17,6 +19,7 @@ class SettingsFragment : Fragment() {
     private lateinit var videoEnhancerSwitch: Switch
     private lateinit var audioEnhancerSwitch: Switch
     private lateinit var clearCacheButton: Button
+    private lateinit var userGuideButton: Button
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -24,17 +27,30 @@ class SettingsFragment : Fragment() {
     ): View? {
         val view = inflater.inflate(R.layout.fragment_settings, container, false)
         
-        // Khởi tạo các thành phần UI
         darkModeSwitch = view.findViewById(R.id.switch_dark_mode)
         autoSubtitleSwitch = view.findViewById(R.id.switch_auto_subtitle)
         videoEnhancerSwitch = view.findViewById(R.id.switch_video_enhancer)
         audioEnhancerSwitch = view.findViewById(R.id.switch_audio_enhancer)
         clearCacheButton = view.findViewById(R.id.button_clear_cache)
+        userGuideButton = view.findViewById(R.id.button_user_guide)
         
-        // Thiết lập sự kiện click cho nút xóa cache
         clearCacheButton.setOnClickListener {
             Toast.makeText(context, "Đã xóa cache", Toast.LENGTH_SHORT).show()
         }
+
+        userGuideButton.setOnClickListener {
+            androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                .setTitle(R.string.user_guide_title)
+                .setMessage(R.string.user_guide_text)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+
+        val prefs = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
+        darkModeSwitch.isChecked = prefs.getBoolean("darkMode", false)
+        autoSubtitleSwitch.isChecked = prefs.getBoolean("autoSubtitle", true)
+        videoEnhancerSwitch.isChecked = prefs.getBoolean("videoEnhancer", true)
+        audioEnhancerSwitch.isChecked = prefs.getBoolean("audioEnhancer", true)
         
         // Thiết lập sự kiện thay đổi cho các switch
         setupSwitchListeners()
@@ -44,22 +60,33 @@ class SettingsFragment : Fragment() {
     
     private fun setupSwitchListeners() {
         darkModeSwitch.setOnCheckedChangeListener { _, isChecked ->
+            val prefs = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("darkMode", isChecked).apply()
+            AppCompatDelegate.setDefaultNightMode(
+                if (isChecked) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+            )
             val message = if (isChecked) "Đã bật chế độ tối" else "Đã tắt chế độ tối"
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
         
         autoSubtitleSwitch.setOnCheckedChangeListener { _, isChecked ->
-            val message = if (isChecked) "Đã bật tự động tạo phụ đề" else "Đã tắt tự động tạo phụ đề"
+            val prefs = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("autoSubtitle", isChecked).apply()
+            val message = if (isChecked) "Đã bật tự động hiển thị phụ đề" else "Đã tắt tự động hiển thị phụ đề"
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
         
         videoEnhancerSwitch.setOnCheckedChangeListener { _, isChecked ->
-            val message = if (isChecked) "Đã bật nâng cao chất lượng video" else "Đã tắt nâng cao chất lượng video"
+            val prefs = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("videoEnhancer", isChecked).apply()
+            val message = if (isChecked) "Đã bật cử chỉ chỉnh sáng video" else "Đã tắt cử chỉ chỉnh sáng video"
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
         
         audioEnhancerSwitch.setOnCheckedChangeListener { _, isChecked ->
-            val message = if (isChecked) "Đã bật nâng cao chất lượng âm thanh" else "Đã tắt nâng cao chất lượng âm thanh"
+            val prefs = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("audioEnhancer", isChecked).apply()
+            val message = if (isChecked) "Đã bật cử chỉ chỉnh âm lượng" else "Đã tắt cử chỉ chỉnh âm lượng"
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }

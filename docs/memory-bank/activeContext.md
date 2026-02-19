@@ -121,6 +121,31 @@ fun displayVideoTitle(uri: Uri) {
 - Đã tạo memory bank với đầy đủ context
 - Xác định được 7 tính năng cần cập nhật
 - Phân loại priority cho từng tính năng
+- Bổ sung plugin DarkThemePlugin điều khiển trực tiếp AppSettings.darkMode
+- Hoàn thiện auto-hide thông minh cho thanh điều khiển player trên mobile
+- Cải thiện chức năng xóa cache để xóa luôn lịch sử xem gần đây
+
+## Hướng nâng cấp tiếp theo cho mobile app
+
+### A. Liên kết như tool cho Facebook/YouTube
+- Hỗ trợ nhận Intent/Share từ app khác với URL hoặc file video
+- Tùy chọn mở link trong trình duyệt hoặc lưu vào danh sách xem sau
+
+### B. Widget / xem trên nền
+- Tận dụng Picture-in-Picture cho xem video trên nền
+- Cân nhắc app widget (home screen) để truy cập nhanh video gần đây
+
+### C. Hỗ trợ GIF
+- Nhận diện và phát file GIF như một loại media riêng
+- Tùy biến UI điều khiển phù hợp cho GIF (ít nút hơn video)
+
+### D. Điều chỉnh pitch theo tốc độ
+- Thiết kế plugin native dùng ExoPlayer PlaybackParameters(speed, pitch)
+- Cho phép chọn chế độ giữ nguyên giọng hoặc tỷ lệ theo tốc độ
+
+### E. Thumbnail preview khi tua
+- Sinh và cache thumbnail theo mốc thời gian video
+- Hiển thị khung preview nhỏ khi kéo thanh tiến trình trên mobile
 
 ## Các bước tiếp theo
 1. Kiểm tra cấu trúc code hiện tại của mobile app

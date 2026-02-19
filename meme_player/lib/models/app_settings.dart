@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AppSettings extends ChangeNotifier {
+  static AppSettings? _instance;
+  static AppSettings? get instance => _instance;
   // Giao diện
   bool _darkMode = false;
   bool _alwaysOnTop = false;
@@ -39,6 +41,7 @@ class AppSettings extends ChangeNotifier {
   Color get subtitleBackgroundColor => _subtitleBackgroundColor;
 
   AppSettings() {
+    _instance = this;
     _loadSettings();
   }
 

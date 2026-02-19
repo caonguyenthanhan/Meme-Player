@@ -2,14 +2,18 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/media_file.dart';
 import '../models/app_settings.dart';
 import '../services/file_service.dart';
 import '../services/window_service.dart';
 import '../services/plugin_service.dart';
+import '../services/share_service.dart';
+import '../services/link_service.dart';
 import 'player_screen.dart';
 import 'advanced_settings_screen.dart';
 import 'plugins_screen.dart';
+import 'saved_links_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -23,16 +27,16 @@ class _HomeScreenState extends State<HomeScreen> {
   final FileService _fileService = FileService();
   final WindowService _windowService = WindowService();
   final PluginService _pluginService = PluginService();
+  final LinkService _linkService = LinkService();
   bool _isLoading = false;
 
   @override
   void initState() {
     super.initState();
-    // Load recent files from storage
     _loadRecentFiles();
-    // Load default plugins
     _pluginService.loadDefaultPlugins();
     _pluginService.loadPluginsState();
+    _handleInitialSharedText();
   }
 
   Future<void> _loadRecentFiles() async {
@@ -55,12 +59,72 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _handleInitialSharedText() async {
+    final text = await ShareService.getInitialSharedText();
+    if (text == null || text.isEmpty) {
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Nhận liên kết chia sẻ'),
+        content: Text(text),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Bỏ qua'),
+          ),
+          TextButton(
+            onPressed: () async {
+              await _linkService.addLink(text);
+              if (!mounted) {
+                return;
+              }
+              Navigator.pop(context);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Đã lưu liên kết')),
+              );
+            },
+            child: const Text('Lưu để xem sau'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(context);
+              final uri = Uri.tryParse(text);
+              if (uri != null) {
+                await launchUrl(uri);
+              }
+            },
+            child: const Text('Mở ngay'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openFile() async {
     FilePickerResult? result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: [
-        'mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v',
-        'mp3', 'wav', 'ogg', 'aac', 'm4a', 'flac', 'wma'
+        'mp4',
+        'mkv',
+        'avi',
+        'mov',
+        'wmv',
+        'flv',
+        'webm',
+        'm4v',
+        'mp3',
+        'wav',
+        'ogg',
+        'aac',
+        'm4a',
+        'flac',
+        'wma',
+        'gif'
       ],
     );
 
@@ -283,6 +347,18 @@ class _HomeScreenState extends State<HomeScreen> {
         foregroundColor: Theme.of(context).colorScheme.onSurface,
         actions: [
           IconButton(
+            icon: const Icon(Icons.link),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const SavedLinksScreen(),
+                ),
+              );
+            },
+            tooltip: 'Liên kết đã lưu',
+          ),
+          IconButton(
             icon: const Icon(Icons.settings),
             onPressed: () {
               Navigator.push(
@@ -315,7 +391,7 @@ class _HomeScreenState extends State<HomeScreen> {
             end: Alignment.bottomCenter,
             colors: [
               Theme.of(context).colorScheme.surface,
-              Theme.of(context).colorScheme.surfaceVariant,
+              Theme.of(context).colorScheme.surfaceContainerHighest,
             ],
           ),
         ),

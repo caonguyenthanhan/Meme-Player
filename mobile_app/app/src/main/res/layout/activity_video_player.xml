@@ -14,7 +14,13 @@
         app:show_subtitle_button="false"
         app:use_controller="false" />
 
-    <!-- Video title overlay -->
+    <ImageView
+        android:id="@+id/gif_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitCenter"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/video_title"
         android:layout_width="match_parent"
@@ -35,7 +41,6 @@
         android:text="Video Title"
         android:visibility="visible" />
 
-    <!-- Subtitle overlay -->
     <TextView
         android:id="@+id/subtitle_text"
         android:layout_width="match_parent"
@@ -56,7 +61,6 @@
         android:maxLines="4"
         android:visibility="gone" />
 
-    <!-- Volume indicator overlay -->
     <LinearLayout
         android:id="@+id/volume_indicator"
         android:layout_width="wrap_content"
@@ -85,7 +89,6 @@
             android:text="50%" />
     </LinearLayout>
 
-    <!-- Brightness indicator overlay -->
     <LinearLayout
         android:id="@+id/brightness_indicator"
         android:layout_width="wrap_content"
@@ -114,15 +117,17 @@
             android:text="50%" />
     </LinearLayout>
 
-    <!-- Controls overlay -->
     <LinearLayout
         android:id="@+id/controls_container"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:orientation="vertical"
-        android:padding="8dp"
-        android:background="#00000000"
+        android:paddingTop="12dp"
+        android:paddingBottom="16dp"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:background="#CC000000"
         android:visibility="visible">
 
         <LinearLayout
@@ -136,73 +141,82 @@
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="back10m"
-                android:src="@android:drawable/ic_media_rew" />
+            android:src="@android:drawable/ic_media_rew"
+            app:tint="#FFFFFF" />
 
             <ImageButton
                 android:id="@+id/btn_seek_back_1m"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="back1m"
-                android:src="@android:drawable/ic_media_rew" />
+            android:src="@android:drawable/ic_media_rew"
+            app:tint="#FFFFFF" />
 
             <ImageButton
                 android:id="@+id/btn_seek_back_10s"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="back10s"
-                android:src="@android:drawable/ic_media_rew" />
+            android:src="@android:drawable/ic_media_rew"
+            app:tint="#FFFFFF" />
 
             <ImageButton
                 android:id="@+id/btn_play_pause"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:contentDescription="playpause"
-                android:src="@android:drawable/ic_media_play" />
+            android:src="@android:drawable/ic_media_play"
+            app:tint="#FFFFFF" />
 
             <ImageButton
                 android:id="@+id/btn_seek_forward_10s"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="forward10s"
-                android:src="@android:drawable/ic_media_ff" />
+            android:src="@android:drawable/ic_media_ff"
+            app:tint="#FFFFFF" />
 
             <ImageButton
                 android:id="@+id/btn_seek_forward_1m"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="forward1m"
-                android:src="@android:drawable/ic_media_ff" />
+            android:src="@android:drawable/ic_media_ff"
+            app:tint="#FFFFFF" />
 
             <ImageButton
                 android:id="@+id/btn_seek_forward_10m"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="forward10m"
-                android:src="@android:drawable/ic_media_ff" />
+            android:src="@android:drawable/ic_media_ff"
+            app:tint="#FFFFFF" />
 
             <ImageButton
                 android:id="@+id/btn_rotate"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="rotate"
-                android:src="@android:drawable/ic_menu_always_landscape_portrait" />
+            android:src="@android:drawable/ic_menu_always_landscape_portrait"
+            app:tint="#FFFFFF" />
 
             <ImageButton
                 android:id="@+id/btn_pip"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="pip"
-                android:src="@android:drawable/picture_frame" />
+            android:src="@android:drawable/picture_frame"
+            app:tint="#FFFFFF" />
 
             <ImageButton
                 android:id="@+id/btn_hide_controls"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="hide"
-                android:src="@android:drawable/ic_menu_close_clear_cancel" />
+            android:src="@android:drawable/ic_menu_close_clear_cancel"
+            app:tint="#FFFFFF" />
         </LinearLayout>
 
-        <!-- Labels for seek buttons -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -220,7 +234,6 @@
             <TextView style="@android:style/TextAppearance.Small" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ẩn" android:padding="2dp" android:textSize="10sp" />
         </LinearLayout>
 
-        <!-- Timeline -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -253,6 +266,16 @@
             android:layout_height="wrap_content"
             android:max="100"
             android:progress="10" />
+
+        <ImageView
+            android:id="@+id/preview_thumbnail"
+            android:layout_width="160dp"
+            android:layout_height="90dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:background="#CC000000"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
 
         <LinearLayout
             android:layout_width="match_parent"

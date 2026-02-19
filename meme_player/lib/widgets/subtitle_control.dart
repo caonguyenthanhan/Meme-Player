@@ -30,13 +30,13 @@ class SubtitleControl extends StatelessWidget {
                       min: 8.0,
                       max: 32.0,
                       divisions: 24,
-                      label: '${settings.subtitleFontSize.toStringAsFixed(1)}',
+                      label: settings.subtitleFontSize.toStringAsFixed(1),
                       onChanged: (value) {
                         settings.setSubtitleFontSize(value);
                       },
                     ),
                   ),
-                  Text('${settings.subtitleFontSize.toStringAsFixed(1)}'),
+                  Text(settings.subtitleFontSize.toStringAsFixed(1)),
                 ],
               ),
               

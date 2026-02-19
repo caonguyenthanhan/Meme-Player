@@ -30,20 +30,20 @@ class AutoSubtitlePlugin extends Plugin {
 
   @override
   Widget? configWidget(BuildContext context) {
-    return Column(
+    return const Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text(
+        Text(
           'Plugin này sẽ tự động tìm kiếm tệp phụ đề có cùng tên với tệp video trong cùng thư mục.',
           style: TextStyle(fontSize: 14),
         ),
-        const SizedBox(height: 16),
-        const Text(
+        SizedBox(height: 16),
+        Text(
           'Các định dạng phụ đề được hỗ trợ:',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
-        const SizedBox(height: 8),
-        const Text('.srt, .vtt, .sub, .ass, .ssa'),
+        SizedBox(height: 8),
+        Text('.srt, .vtt, .sub, .ass, .ssa'),
       ],
     );
   }

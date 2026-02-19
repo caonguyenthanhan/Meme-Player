@@ -3,10 +3,13 @@ import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:provider/provider.dart';
 import 'dart:io';
-import 'dart:ui'; // Thêm import này để giải quyết lỗi 'Size'
+import 'dart:ui';
+import 'dart:async';
 import '../models/media_file.dart';
 import '../models/app_settings.dart';
 import '../services/window_service.dart';
+import '../services/thumbnail_service.dart';
+import '../services/pip_service.dart';
 import '../widgets/playback_speed_control.dart';
 import '../widgets/subtitle_control.dart';
 import '../widgets/preset_speed_buttons.dart';
@@ -29,12 +32,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _isInitialized = false;
   bool _showControls = true;
   String? _errorMessage;
+  Timer? _controlsHideTimer;
   final WindowService _windowService = WindowService();
   final SubtitleService _subtitleService = SubtitleService();
   String? _currentSubtitleText;
   late VoidCallback _positionListener;
   List<MediaFile>? _playlist;
   int _currentIndex = 0;
+  Uint8List? _thumbnailBytes;
+  double _previewPosition = 0;
+  bool _showPreview = false;
+
+  bool get _isGif =>
+      !_currentMedia.isVideo && _currentMedia.extension.toLowerCase() == 'gif';
 
   MediaFile get _currentMedia => (_playlist != null && _playlist!.isNotEmpty)
       ? _playlist![_currentIndex]
@@ -54,6 +64,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!file.existsSync()) {
         setState(() {
           _errorMessage = 'Tệp không tồn tại: ${_currentMedia.path}';
+        });
+        return;
+      }
+
+      if (_isGif) {
+        setState(() {
+          _isInitialized = true;
         });
         return;
       }
@@ -89,6 +106,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _isInitialized = true;
       });
 
+      _startHideControlsTimer();
+
       // Listen to position updates for subtitle rendering
       _positionListener = () {
         final position = _videoPlayerController!.value.position;
@@ -115,10 +134,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  void _startHideControlsTimer() {
+    final settings = Provider.of<AppSettings>(context, listen: false);
+    if (settings.alwaysShowControls) {
+      _controlsHideTimer?.cancel();
+      return;
+    }
+    _controlsHideTimer?.cancel();
+    _controlsHideTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      if (_videoPlayerController?.value.isPlaying == true) {
+        setState(() {
+          _showControls = false;
+        });
+      }
+    });
+  }
+
+  void _cancelHideControlsTimer() {
+    _controlsHideTimer?.cancel();
+  }
+
   void _toggleControls() {
+    final settings = Provider.of<AppSettings>(context, listen: false);
+    if (settings.alwaysShowControls) {
+      return;
+    }
     setState(() {
       _showControls = !_showControls;
     });
+    if (_showControls) {
+      _startHideControlsTimer();
+    } else {
+      _cancelHideControlsTimer();
+    }
   }
 
   bool get _hasNext => _playlist != null && _currentIndex < (_playlist!.length - 1);
@@ -134,7 +183,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     if (_chewieController != null) {
       await _chewieController!.pause();
-      await _chewieController!.dispose();
+      _chewieController!.dispose();
       _chewieController = null;
     }
     _subtitleService.clearLoadedSubtitles();
@@ -164,6 +213,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final currentPosition = _videoPlayerController!.value.position;
       final newPosition = currentPosition + duration;
       _videoPlayerController!.seekTo(newPosition);
+      _startHideControlsTimer();
     }
   }
 
@@ -172,17 +222,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final currentPosition = _videoPlayerController!.value.position;
       final newPosition = currentPosition - duration;
       _videoPlayerController!.seekTo(newPosition);
+      _startHideControlsTimer();
     }
   }
 
   void _setPlaybackSpeed(double speed) {
     if (_videoPlayerController != null) {
-      // Gọi setPlaybackSpeed trực tiếp từ VideoPlayerController
       _videoPlayerController!.setPlaybackSpeed(speed);
-      
-      // Save to settings
       final settings = Provider.of<AppSettings>(context, listen: false);
       settings.setPlaybackSpeed(speed);
+      final volume = (1 / speed).clamp(0.3, 1.0);
+      _videoPlayerController!.setVolume(volume);
+      _startHideControlsTimer();
     }
   }
 
@@ -198,6 +249,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return '${twoDigits(minutes)}:${twoDigits(seconds)}';
   }
 
+  Future<void> _updatePreview(double position) async {
+    if (_videoPlayerController != null) {
+      final duration = _videoPlayerController!.value.duration;
+      if (duration > Duration.zero) {
+        final seekPosition = duration * position;
+        final bytes =
+            await ThumbnailService.getThumbnail(_currentMedia.path, seekPosition);
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          _thumbnailBytes = bytes;
+          _previewPosition = position;
+          _showPreview = true;
+        });
+      }
+    }
+  }
+
   void _seekToPosition(double position) {
     if (_videoPlayerController != null) {
       final duration = _videoPlayerController!.value.duration;
@@ -206,10 +276,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _videoPlayerController!.seekTo(seekPosition);
       }
     }
+    _startHideControlsTimer();
+  }
+
+  void _onSeekStart(double position) {
+    _cancelHideControlsTimer();
+    setState(() {
+      _showControls = true;
+      _showPreview = true;
+      _previewPosition = position;
+    });
+  }
+
+  Future<void> _onSeekEnd(double position) async {
+    _seekToPosition(position);
+    setState(() {
+      _showPreview = false;
+    });
   }
 
   @override
   void dispose() {
+    _controlsHideTimer?.cancel();
     _videoPlayerController?.dispose();
     _chewieController?.dispose();
     if (_videoPlayerController != null) {
@@ -220,6 +308,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final settings = Provider.of<AppSettings>(context);
+    final showControls = settings.alwaysShowControls || _showControls;
     if (_errorMessage != null) {
       return Scaffold(
         appBar: AppBar(
@@ -286,8 +376,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
       );
     }
 
+    if (_isGif) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(_currentMedia.name),
+        ),
+        body: Center(
+          child: Image.file(
+            File(_currentMedia.path),
+            fit: BoxFit.contain,
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
-      appBar: _showControls
+      appBar: showControls
           ? AppBar(
               title: Text(_currentMedia.name),
               actions: [
@@ -296,6 +400,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     icon: const Icon(Icons.skip_previous),
                     tooltip: 'Trước đó',
                     onPressed: _hasPrev ? _playPrev : null,
+                  ),
+                if (Platform.isAndroid && _currentMedia.isVideo)
+                  IconButton(
+                    icon: const Icon(Icons.picture_in_picture_alt),
+                    tooltip: 'PiP',
+                    onPressed: () {
+                      PipService.enterPipMode();
+                    },
                   ),
                 IconButton(
                   icon: const Icon(Icons.speed),
@@ -342,6 +454,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: Chewie(controller: _chewieController!),
               ),
             ),
+            if (_showPreview && _thumbnailBytes != null)
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final sliderWidth = constraints.maxWidth - 32;
+                  final clampedPosition =
+                      _previewPosition.clamp(0.0, 1.0);
+                  final dx = 16 + sliderWidth * clampedPosition;
+                  return Positioned(
+                    bottom: 120,
+                    left: dx - 80,
+                    child: Container(
+                      width: 160,
+                      height: 90,
+                      decoration: BoxDecoration(
+                        color: Colors.black87,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      clipBehavior: Clip.hardEdge,
+                      child: Image.memory(
+                        _thumbnailBytes!,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  );
+                },
+              ),
             // Subtitle overlay
             if (_currentMedia.isVideo && _currentSubtitleText != null && _currentSubtitleText!.isNotEmpty)
               Positioned(
@@ -369,7 +507,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
               ),
-            if (_showControls)
+            if (showControls)
               Positioned(
                 left: 0,
                 right: 0,
@@ -392,7 +530,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                   ? _videoPlayerController!.value.position.inMilliseconds /
                                       _videoPlayerController!.value.duration.inMilliseconds
                                   : 0.0,
-                              onChanged: _seekToPosition,
+                              onChanged: _updatePreview,
+                              onChangeStart: _onSeekStart,
+                              onChangeEnd: (value) {
+                                _onSeekEnd(value);
+                              },
                               activeColor: Colors.white,
                               inactiveColor: Colors.white24,
                             ),
@@ -462,6 +604,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 _videoPlayerController!.play();
                               }
                               setState(() {});
+                              _startHideControlsTimer();
                             },
                             color: Colors.white,
                             iconSize: 48,

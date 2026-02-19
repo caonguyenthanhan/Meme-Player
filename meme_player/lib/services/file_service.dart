@@ -22,7 +22,8 @@ class FileService {
       if (entity is File) {
         final extension = path.extension(entity.path).toLowerCase().replaceAll('.', '');
         if (MediaFile.isSupportedVideoFormat(extension) || 
-            MediaFile.isSupportedAudioFormat(extension)) {
+            MediaFile.isSupportedAudioFormat(extension) ||
+            MediaFile.isSupportedGifFormat(extension)) {
           final mediaFile = await _createMediaFileWithSubtitle(entity.path);
           mediaFiles.add(mediaFile);
         }
@@ -38,10 +39,10 @@ class FileService {
     final fileName = pathParts.last;
     final nameParts = fileName.split('.');
     final extension = nameParts.last.toLowerCase();
-    final name = nameParts.length > 1 
-        ? fileName.substring(0, fileName.length - extension.length - 1) 
+    final name = nameParts.length > 1
+        ? fileName.substring(0, fileName.length - extension.length - 1)
         : fileName;
-    
+
     final isVideo = MediaFile.isSupportedVideoFormat(extension);
     
     // Kiểm tra file phụ đề

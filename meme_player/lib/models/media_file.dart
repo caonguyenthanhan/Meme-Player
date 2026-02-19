@@ -34,6 +34,10 @@ class MediaFile {
     return supportedFormats.contains(extension.toLowerCase());
   }
 
+  static bool isSupportedGifFormat(String extension) {
+    return extension.toLowerCase() == 'gif';
+  }
+
   // Factory method to create MediaFile from file path
   factory MediaFile.fromPath(String filePath) {
     final pathParts = filePath.split('\\');
@@ -47,7 +51,7 @@ class MediaFile {
     final isVideo = isSupportedVideoFormat(extension);
     
     // Check for subtitle file with same name
-    final subtitlePath = filePath.substring(0, filePath.length - extension.length) + 'srt';
+    final subtitlePath = '${filePath.substring(0, filePath.length - extension.length)}srt';
     
     return MediaFile(
       path: filePath,

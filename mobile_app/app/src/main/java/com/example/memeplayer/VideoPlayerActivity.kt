@@ -11,6 +11,7 @@ import androidx.appcompat.app.AlertDialog
 import android.view.inputmethod.InputMethodManager
 import com.google.android.exoplayer2.ExoPlayer
 import com.google.android.exoplayer2.MediaItem
+import com.google.android.exoplayer2.PlaybackParameters
 import com.google.android.exoplayer2.ui.PlayerView
 import android.os.Handler
 import android.os.Looper
@@ -20,11 +21,13 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.Locale
 import android.view.View
+import android.view.ViewGroup
 import android.content.pm.ActivityInfo
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.provider.Settings
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -36,6 +39,8 @@ import android.util.Rational
 import android.view.WindowManager
 import com.google.android.exoplayer2.Player
 import androidx.core.content.ContextCompat
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 
 class VideoPlayerActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
@@ -50,6 +55,9 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var currentSubtitleIndex: Int = -1
     private var speed: Float = 1.0f
     private var subtitlesEnabled: Boolean = true
+    private var autoSubtitleEnabled: Boolean = true
+    private var videoEnhancerEnabled: Boolean = true
+    private var audioEnhancerEnabled: Boolean = true
     
     // Subtitle styling properties
     private var subtitleTextSize: Float = 18f
@@ -66,7 +74,9 @@ class VideoPlayerActivity : AppCompatActivity() {
     
     // Auto-hide controls properties
     private var autoHideRunnable: Runnable? = null
-    private val AUTO_HIDE_DELAY = 5000L // 5 seconds
+    private val AUTO_HIDE_DELAY = 7000L // 5 seconds
+    private var previewRetriever: MediaMetadataRetriever? = null
+    private val sharedLinksPrefsName = "shared_links"
     
     // PiP mode constants
     companion object {
@@ -97,12 +107,89 @@ class VideoPlayerActivity : AppCompatActivity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val data: Uri? = intent?.data
+        val action = intent?.action
+        val type = intent?.type
+        var data: Uri? = intent?.data
+
+        if (Intent.ACTION_SEND == action && type != null) {
+            if (type.startsWith("text/")) {
+                val sharedText = intent?.getStringExtra(Intent.EXTRA_TEXT)
+                if (!sharedText.isNullOrBlank()) {
+                    val candidate = Regex("https?://\\S+").find(sharedText)?.value ?: sharedText.trim()
+                    val uri = try {
+                        Uri.parse(candidate)
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (uri != null) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Liên kết được chia sẻ")
+                            .setMessage(candidate)
+                            .setPositiveButton("Phát trong Meme Player") { _, _ ->
+                                val playIntent = Intent(this@VideoPlayerActivity, VideoPlayerActivity::class.java)
+                                playIntent.action = Intent.ACTION_VIEW
+                                playIntent.data = uri
+                                startActivity(playIntent)
+                                finish()
+                            }
+                            .setNeutralButton("Lưu vào Meme Player") { _, _ ->
+                                saveSharedLink(candidate)
+                                Toast.makeText(this, "Đã lưu link vào Meme Player", Toast.LENGTH_SHORT).show()
+                                finish()
+                            }
+                            .setNegativeButton("Mở bằng trình duyệt") { _, _ ->
+                                val viewIntent = Intent(Intent.ACTION_VIEW, uri)
+                                if (viewIntent.resolveActivity(packageManager) != null) {
+                                    startActivity(viewIntent)
+                                } else {
+                                    Toast.makeText(this, "Không thể mở liên kết chia sẻ", Toast.LENGTH_SHORT).show()
+                                }
+                                finish()
+                            }
+                            .setOnCancelListener { finish() }
+                            .show()
+                    } else {
+                        Toast.makeText(this, "Liên kết chia sẻ không hợp lệ", Toast.LENGTH_SHORT).show()
+                        finish()
+                    }
+                } else {
+                    Toast.makeText(this, "Không có nội dung để chia sẻ", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
+                return
+            } else if (type.startsWith("video/") || type.startsWith("audio/") || type == "image/gif") {
+                val streamUri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (streamUri != null) {
+                    data = streamUri
+                } else {
+                    val clip = intent.clipData
+                    if (clip != null && clip.itemCount > 0) {
+                        data = clip.getItemAt(0).uri
+                    }
+                }
+            }
+        }
+
         if (data == null) {
-            Toast.makeText(this, "Không có tệp để phát", Toast.LENGTH_SHORT).show()
+            val homeIntent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(homeIntent)
             finish()
             return
         }
+
+        val mimeType = type ?: contentResolver.getType(data)
+        val isGif = mimeType == "image/gif" || data.toString().lowercase(Locale.ROOT).endsWith(".gif")
+        if (isGif) {
+            showGif(data)
+            return
+        }
+
+        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        autoSubtitleEnabled = prefs.getBoolean("autoSubtitle", true)
+        videoEnhancerEnabled = prefs.getBoolean("videoEnhancer", true)
+        audioEnhancerEnabled = prefs.getBoolean("audioEnhancer", true)
 
         // Initialize services
         historyService = PlaybackHistoryService(this)
@@ -154,6 +241,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         val brightnessIndicator = findViewById<LinearLayout>(R.id.brightness_indicator)
         val volumeText = findViewById<TextView>(R.id.volume_text)
         val brightnessText = findViewById<TextView>(R.id.brightness_text)
+        val previewThumbnail = findViewById<ImageView>(R.id.preview_thumbnail)
 
         // Toggle subtitle enabled via long press on subtitle area
         subtitleText.setOnLongClickListener {
@@ -209,10 +297,11 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         fun applySpeed(newSpeed: Float) {
             speed = newSpeed.coerceIn(0.1f, 10.0f)
-            player?.setPlaybackSpeed(speed)
+            player?.let { p ->
+                val pitch = speed.coerceIn(0.5f, 3.0f)
+                p.playbackParameters = PlaybackParameters(speed, pitch)
+            }
             txtSpeed.text = String.format(Locale.US, "%.2fx", speed)
-            
-            // Update seekbar to match the speed
             val seekbarProgress = ((speed - 0.1f) / 0.1f).toInt()
             speedSeek.progress = seekbarProgress
         }
@@ -279,9 +368,9 @@ class VideoPlayerActivity : AppCompatActivity() {
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 val controlsContainer = findViewById<View>(R.id.controls_container)
                 if (controlsContainer.visibility == View.VISIBLE) {
-                    hideControls()
+                    resetAutoHideTimer()
                 } else {
-                    showControls() // Show with timer for tap gesture
+                    showControls()
                 }
                 return true
             }
@@ -302,22 +391,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         playerView.setOnTouchListener { _, event ->
-            // Handle touch interaction for controls
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                val controlsContainer = findViewById<View>(R.id.controls_container)
-                if (controlsContainer.visibility == View.VISIBLE) {
-                    // Controls already visible - just reset timer
-                    resetAutoHideTimer()
-                } else {
-                    // Controls hidden - show them without starting timer yet
-                    showControlsWithoutTimer()
-                }
-            }
-            
-            // Handle zoom gesture first
-            if (scaleGestureDetector.onTouchEvent(event)) {
-                return@setOnTouchListener true
-            }
+            // Xử lý zoom nhưng không chặn các gesture khác
+            scaleGestureDetector.onTouchEvent(event)
             
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -492,97 +567,45 @@ class VideoPlayerActivity : AppCompatActivity() {
                         val dur = if (p.duration > 0) p.duration else 0
                         val newPos = dur * progress / 1000
                         p.seekTo(newPos)
-                    }
-                }
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) { }
-            override fun onStopTrackingTouch(seekBar: SeekBar?) { }
-        })
-
-        // Auto hide controls after inactivity
-        var lastUserAction = System.currentTimeMillis()
-        fun scheduleAutoHide() {
-            uiHandler.postDelayed({
-                if (System.currentTimeMillis() - lastUserAction > 2500) {
-                    controlsContainer.visibility = View.GONE
-                    videoTitle.visibility = View.GONE
-                }
-            }, 3000)
-        }
-        fun markUserAction() { 
-            lastUserAction = System.currentTimeMillis()
-            controlsContainer.visibility = View.VISIBLE
-            videoTitle.visibility = View.VISIBLE
-            scheduleAutoHide() 
-        }
-        controlsContainer.setOnTouchListener { _, _ -> markUserAction(); false }
-        playerView.setOnTouchListener { _, event ->
-            markUserAction()
-            gestureDetector.onTouchEvent(event)
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = event.x
-                    startY = event.y
-                    longPressActive = true
-                    longPressDir = if (startX < playerView.width / 2) -1 else 1
-                    uiHandler.postDelayed(longPressRunnable, 600)
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = event.x - startX
-                    val dy = event.y - startY
-                    if (Math.abs(dx) > 20 || Math.abs(dy) > 20) {
-                        longPressActive = false
-                    }
-                    if (Math.abs(dx) > Math.abs(dy)) {
-                        seekBy((dx / playerView.width * 120_000).toLong())
-                    } else {
-                        val isLeft = startX < playerView.width / 2
-                        if (isLeft) {
-                            val lp = window.attributes
-                            val cur = if (lp.screenBrightness in 0f..1f) lp.screenBrightness else 0.5f
-                            val newVal = (cur - dy / playerView.height).coerceIn(0.05f, 1.0f)
-                            lp.screenBrightness = newVal
-                            window.attributes = lp
-                            
-                            // Show brightness indicator
-                            val percentage = (newVal * 100).toInt()
-                            brightnessText.text = "$percentage%"
-                            brightnessIndicator.visibility = View.VISIBLE
-                            
-                            // Auto-hide after 1 second
-                            uiHandler.removeCallbacksAndMessages("brightness")
-                            uiHandler.postDelayed({
-                                brightnessIndicator.visibility = View.GONE
-                            }, 1000)
-                        } else {
-                            val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                            val newVal = (cur - dy / playerView.height * maxVolume).toInt().coerceIn(0, maxVolume)
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVal, 0)
-                            
-                            // Show volume indicator
-                            val percentage = (newVal * 100 / maxVolume)
-                            volumeText.text = "$percentage%"
-                            volumeIndicator.visibility = View.VISIBLE
-                            
-                            // Auto-hide after 1 second
-                            uiHandler.removeCallbacksAndMessages("volume")
-                            uiHandler.postDelayed({
-                                volumeIndicator.visibility = View.GONE
-                            }, 1000)
+                        val retriever = previewRetriever
+                        if (retriever != null && dur > 0) {
+                            val frameTimeUs = newPos * 1000
+                            try {
+                                val bitmap = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                                if (bitmap != null) {
+                                    previewThumbnail.setImageBitmap(bitmap)
+                                    previewThumbnail.visibility = View.VISIBLE
+                                }
+                            } catch (_: Exception) {
+                            }
                         }
                     }
+                    val sb = seekBar
+                    if (sb != null && sb.width > 0 && previewThumbnail.width > 0) {
+                        val ratio = progress.toFloat() / sb.max.coerceAtLeast(1)
+                        val width = sb.width
+                        val paddingStart = sb.paddingLeft
+                        val paddingEnd = sb.paddingRight
+                        val available = (width - paddingStart - paddingEnd).coerceAtLeast(0)
+                        val centerX = paddingStart + (available * ratio).toInt()
+                        val lp = previewThumbnail.layoutParams as ViewGroup.MarginLayoutParams
+                        lp.marginStart = (centerX - previewThumbnail.width / 2).coerceAtLeast(0)
+                        previewThumbnail.layoutParams = lp
+                    }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { longPressActive = false }
             }
-            true
-        }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                previewThumbnail.visibility = View.VISIBLE
+            }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                previewThumbnail.visibility = View.GONE
+            }
+        })
 
-        // Enter PiP when home pressed or user taps a special gesture - optional: button in future
-        
-        // Show controls initially when video starts
+        // Show controls initially khi video bắt đầu
         showControls()
-        
-        // Setup long press for video title to rename
+
+        // Setup long press cho tiêu đề để đổi tên
         videoTitle.setOnLongClickListener {
             showRenameDialog()
             true
@@ -659,6 +682,18 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
     }
     
+    private fun saveSharedLink(url: String) {
+        val prefs = getSharedPreferences(sharedLinksPrefsName, Context.MODE_PRIVATE)
+        val gson = Gson()
+        val json = prefs.getString("links", null)
+        val type = object : TypeToken<MutableList<String>>() {}.type
+        val list: MutableList<String> = if (json != null) gson.fromJson(json, type) else mutableListOf()
+        if (!list.contains(url)) {
+            list.add(0, url)
+            prefs.edit().putString("links", gson.toJson(list)).apply()
+        }
+    }
+    
     private fun showRenameDialog() {
         val builder = AlertDialog.Builder(this)
         builder.setTitle("Đổi tên video")
@@ -725,6 +760,13 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
             })
         }
+        previewRetriever = MediaMetadataRetriever()
+        try {
+            previewRetriever?.setDataSource(this, videoUri)
+        } catch (_: Exception) {
+            previewRetriever?.release()
+            previewRetriever = null
+        }
     }
 
     override fun onPause() {
@@ -775,6 +817,28 @@ class VideoPlayerActivity : AppCompatActivity() {
         unregisterReceiver(pipReceiver)
         player?.release()
         player = null
+        previewRetriever?.release()
+        previewRetriever = null
+    }
+
+    private fun showGif(uri: Uri) {
+        currentVideoUri = uri
+        currentVideoName = uri.lastPathSegment?.substringAfterLast('/') ?: "GIF"
+        val videoTitle = findViewById<TextView>(R.id.video_title)
+        videoTitle.text = currentVideoName
+        playerView = findViewById(R.id.player_view)
+        val gifView = findViewById<ImageView>(R.id.gif_view)
+        val controlsContainer = findViewById<View>(R.id.controls_container)
+        val subtitleText = findViewById<TextView>(R.id.subtitle_text)
+        val volumeIndicator = findViewById<View>(R.id.volume_indicator)
+        val brightnessIndicator = findViewById<View>(R.id.brightness_indicator)
+        playerView.visibility = View.GONE
+        controlsContainer.visibility = View.GONE
+        subtitleText.visibility = View.GONE
+        volumeIndicator.visibility = View.GONE
+        brightnessIndicator.visibility = View.GONE
+        gifView.visibility = View.VISIBLE
+        gifView.setImageURI(uri)
     }
     
     private fun showVideoEndDialog() {
@@ -1142,16 +1206,12 @@ class VideoPlayerActivity : AppCompatActivity() {
         currentVideoUri?.let { uri ->
             if (subtitlePrefsService.hasSubtitleSettings(uri)) {
                 val settings = subtitlePrefsService.getSubtitleSettings(uri)
-                
-                // Apply saved settings
                 subtitleTextSize = settings.fontSize
                 subtitleTextColor = settings.textColor
                 subtitleBackgroundColor = settings.backgroundColor
                 subtitleBackgroundOpacity = settings.opacity
                 subtitleFontFamily = settings.fontStyle
                 subtitlesEnabled = settings.isEnabled
-                
-                // Load saved subtitle file if exists
                 settings.subtitlePath?.let { path ->
                     try {
                         val uri = Uri.parse(path)
@@ -1162,11 +1222,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                         Toast.makeText(this, "Không thể tải phụ đề đã lưu", Toast.LENGTH_SHORT).show()
                     }
                 }
-                
-                // Update UI with loaded settings
                 updateSubtitleStyle()
             } else {
-                // Load default subtitle settings if no specific settings for this video
                 val defaultSettings = defaultSubtitlePrefsService.getDefaultSettings()
                 if (defaultSettings.enabled) {
                     subtitleTextSize = defaultSettings.fontSize
@@ -1175,10 +1232,12 @@ class VideoPlayerActivity : AppCompatActivity() {
                     subtitleBackgroundOpacity = defaultSettings.backgroundOpacity
                     subtitleFontFamily = defaultSettings.fontFamily
                     subtitlesEnabled = true
-                    
-                    // Update UI with default settings
                     updateSubtitleStyle()
                 }
+            }
+            if (!autoSubtitleEnabled) {
+                subtitlesEnabled = false
+                findViewById<TextView>(R.id.subtitle_text).text = ""
             }
         }
     }
