@@ -12,6 +12,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.memeplayer.DirectoryBrowserActivity
+import com.example.memeplayer.MainActivity
 import com.example.memeplayer.PlaybackHistoryService
 import com.example.memeplayer.R
 import com.example.memeplayer.adapters.VideoAdapter
@@ -66,9 +67,19 @@ class HomeFragment : Fragment() {
         
         return view
     }
+
+    override fun onResume() {
+        super.onResume()
+        val shouldRefresh = (activity as? MainActivity)?.consumePendingHomeRefresh() == true
+        if (shouldRefresh) {
+            loadAllVideos()
+        }
+    }
     
     fun loadRecentVideos() {
-        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+        if (view == null) return
+        val owner = viewLifecycleOwner
+        owner.lifecycleScope.launch(Dispatchers.IO) {
             val historyService = PlaybackHistoryService(requireContext())
             val recentHistory = historyService.getHistory().take(10) // Lấy 10 video gần đây nhất
             
@@ -90,6 +101,7 @@ class HomeFragment : Fragment() {
             }
             
             withContext(Dispatchers.Main) {
+                if (view == null) return@withContext
                 this@HomeFragment.recentVideoList.clear()
                 this@HomeFragment.recentVideoList.addAll(recentVideoList)
                 videoAdapter.notifyDataSetChanged()

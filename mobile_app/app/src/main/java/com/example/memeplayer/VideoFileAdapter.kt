@@ -58,7 +58,8 @@ class VideoFileAdapter(
                 }
                 else -> {
                     iconImageView.setImageResource(R.drawable.ic_video)
-                    sizeTextView.text = formatFileSize(item.file.length())
+                    val fileSize = item.file?.length()
+                    sizeTextView.text = if (fileSize != null) formatFileSize(fileSize) else ""
                     durationTextView.text = "Video"
                     durationTextView.visibility = View.VISIBLE
                 }

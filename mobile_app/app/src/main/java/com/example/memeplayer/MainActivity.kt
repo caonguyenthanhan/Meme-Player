@@ -4,11 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.provider.Settings
 import android.view.Menu
 import android.view.MenuItem
 import android.widget.Toast
@@ -29,17 +26,16 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 class MainActivity : AppCompatActivity() {
     private lateinit var bottomNav: BottomNavigationView
     private val STORAGE_PERMISSION_CODE = 100
+    private var pendingHomeRefresh: Boolean = false
     
-    private val manageStoragePermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (Environment.isExternalStorageManager()) {
-                Toast.makeText(this, "Đã cấp quyền quản lý file", Toast.LENGTH_SHORT).show()
-                loadVideosFromStorage()
-            } else {
-                Toast.makeText(this, "Cần quyền quản lý file để hiển thị video", Toast.LENGTH_LONG).show()
-            }
+    private val readMediaVideoPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            Toast.makeText(this, "Đã cấp quyền truy cập video", Toast.LENGTH_SHORT).show()
+            loadVideosFromStorage()
+        } else {
+            Toast.makeText(this, "Cần quyền truy cập video để hiển thị thư viện", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -108,12 +104,13 @@ class MainActivity : AppCompatActivity() {
     }
     
     private fun checkAndRequestStoragePermissions() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // Android 11+ cần quyền MANAGE_EXTERNAL_STORAGE
-            if (!Environment.isExternalStorageManager()) {
-                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-                intent.data = Uri.parse("package:$packageName")
-                manageStoragePermissionLauncher.launch(intent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.READ_MEDIA_VIDEO
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                readMediaVideoPermissionLauncher.launch(Manifest.permission.READ_MEDIA_VIDEO)
             } else {
                 loadVideosFromStorage()
             }
@@ -152,8 +149,26 @@ class MainActivity : AppCompatActivity() {
     }
     
     private fun loadVideosFromStorage() {
-        // Gửi thông báo đến HomeFragment để load video
+        pendingHomeRefresh = true
+        tryDispatchHomeRefresh()
+    }
+
+    fun consumePendingHomeRefresh(): Boolean {
+        if (!pendingHomeRefresh) return false
+        pendingHomeRefresh = false
+        return true
+    }
+
+    private fun tryDispatchHomeRefresh() {
         val homeFragment = supportFragmentManager.findFragmentById(R.id.fragment_container) as? HomeFragment
-        homeFragment?.loadAllVideos()
+        if (homeFragment != null && homeFragment.view != null) {
+            pendingHomeRefresh = false
+            homeFragment.loadAllVideos()
+        }
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        tryDispatchHomeRefresh()
     }
 }

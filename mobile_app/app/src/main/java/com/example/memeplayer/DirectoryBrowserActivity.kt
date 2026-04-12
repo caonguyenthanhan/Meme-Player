@@ -1,30 +1,31 @@
 package com.example.memeplayer
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
-import android.database.Cursor
-import android.content.ContentResolver
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
+import androidx.documentfile.provider.DocumentFile
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 // import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.recyclerview.widget.RecyclerView
-import java.io.File
-import android.hardware.usb.UsbManager
-import android.content.Context
 import android.os.storage.StorageManager
 import android.os.storage.StorageVolume
 import android.os.Build
 import androidx.annotation.RequiresApi
+import java.io.File
+import java.util.Locale
+import android.content.ContentUris
 import kotlin.random.Random
 
 class DirectoryBrowserActivity : AppCompatActivity() {
@@ -36,11 +37,32 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     private var allFiles = listOf<FileItem>()
     private var isGridView = true
     private var isShowingMediaFiles = false
+    private var isShowingDocumentTree = false
+    private val documentDirStack = mutableListOf<Uri>()
+
+    private val openUsbTreeLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                saveUsbTreeUri(uri)
+                loadDocumentDirectory(uri, resetStack = true)
+            } catch (_: Exception) {
+                Toast.makeText(this, "Không thể cấp quyền truy cập USB", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     companion object {
         const val EXTRA_PLAY_RANDOM = "extra_play_random"
         private const val PREFS_RANDOM = "random_play"
         private const val KEY_RANDOM_ROOT_PATH = "random_root_path"
+        private const val PREFS_USB = "usb_access"
+        private const val KEY_USB_TREE_URI = "usb_tree_uri"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,9 +109,12 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             when (fileItem.kind) {
                 FileItemKind.BrowseFolders -> loadDirectory(currentDirectory)
                 FileItemKind.UsbStorages -> showUsbStorageOptions()
+                FileItemKind.ChooseUsbFolder -> chooseUsbFolder()
                 FileItemKind.BackToMediaFiles -> loadMediaFiles()
-                FileItemKind.ParentDirectory, FileItemKind.Directory -> loadDirectory(fileItem.file)
-                FileItemKind.VideoFile -> playVideo(fileItem.file)
+                FileItemKind.ParentDirectory, FileItemKind.Directory -> loadDirectory(fileItem.file ?: currentDirectory)
+                FileItemKind.DocumentParentDirectory -> navigateDocumentParent()
+                FileItemKind.DocumentDirectory -> fileItem.uri?.let { loadDocumentDirectory(it, resetStack = false) }
+                FileItemKind.VideoFile -> playVideoItem(fileItem)
             }
         }
         recyclerView.adapter = adapter
@@ -104,13 +129,17 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     }
     
     private fun updateToolbarTitle() {
-        val pathParts = currentDirectory.absolutePath.split("/")
-        val displayPath = if (pathParts.size > 3) {
-            ".../${pathParts.takeLast(2).joinToString("/")}"
+        supportActionBar?.title = if (isShowingDocumentTree) {
+            val current = documentDirStack.lastOrNull()
+            current?.lastPathSegment?.takeIf { it.isNotBlank() } ?: "USB"
         } else {
-            currentDirectory.name.ifEmpty { "Thư mục gốc" }
+            val pathParts = currentDirectory.absolutePath.split("/")
+            if (pathParts.size > 3) {
+                ".../${pathParts.takeLast(2).joinToString("/")}"
+            } else {
+                currentDirectory.name.ifEmpty { "Thư mục gốc" }
+            }
         }
-        supportActionBar?.title = displayPath
     }
 
     private fun getUsbStorages(): List<File> {
@@ -196,7 +225,10 @@ class DirectoryBrowserActivity : AppCompatActivity() {
              androidx.appcompat.app.AlertDialog.Builder(this)
                  .setTitle("USB Storage không khả dụng")
                  .setMessage("Không tìm thấy USB storage nào.\n\nHướng dẫn:\n• Đảm bảo USB đã được cắm vào điện thoại\n• Kiểm tra USB có hỗ trợ OTG không\n• Thử rút và cắm lại USB\n• Một số thiết bị cần bật chế độ OTG trong cài đặt")
-                 .setPositiveButton("Thử lại") { _, _ ->
+                 .setPositiveButton("Chọn thư mục USB") { _, _ ->
+                     chooseUsbFolder()
+                 }
+                 .setNeutralButton("Thử lại") { _, _ ->
                      showUsbStorageOptions()
                  }
                  .setNegativeButton("Đóng", null)
@@ -211,11 +243,18 @@ class DirectoryBrowserActivity : AppCompatActivity() {
              // Show selection dialog for multiple USB storages
              val options = usbStorages.mapIndexed { index, file ->
                  "💾 USB ${index + 1}: ${file.name}"
-             }.toTypedArray()
+             }.toMutableList()
+
+             options.add("📂 Chọn thư mục USB")
+             val optionsArray = options.toTypedArray()
              
              androidx.appcompat.app.AlertDialog.Builder(this)
                  .setTitle("Chọn USB Storage")
-                 .setItems(options) { _, which ->
+                 .setItems(optionsArray) { _, which ->
+                     if (which == usbStorages.size) {
+                         chooseUsbFolder()
+                         return@setItems
+                     }
                      loadDirectory(usbStorages[which])
                  }
                  .setNegativeButton("Hủy", null)
@@ -226,6 +265,8 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     private fun loadMediaFiles() {
         try {
             isShowingMediaFiles = true
+            isShowingDocumentTree = false
+            documentDirStack.clear()
             supportActionBar?.title = "Video trên thiết bị"
             
             val items = mutableListOf<FileItem>()
@@ -246,7 +287,7 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             )
             
             for (uri in uris) {
-                val cursor: Cursor? = contentResolver.query(
+                val cursor = contentResolver.query(
                     uri,
                     projection,
                     null,
@@ -255,36 +296,90 @@ class DirectoryBrowserActivity : AppCompatActivity() {
                 )
                 
                 cursor?.use {
+                    val idColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
                     val dataColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.DATA)
                     val nameColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
                     val sizeColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
                     val durationColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
                     
                     while (it.moveToNext()) {
+                        val id = it.getLong(idColumn)
                         val filePath = it.getString(dataColumn)
                         val fileName = it.getString(nameColumn)
                         val fileSize = it.getLong(sizeColumn)
                         val duration = it.getLong(durationColumn)
                         
-                        val file = File(filePath)
-                        if (file.exists()) {
-                            val sizeText = formatFileSize(fileSize)
-                            val durationText = formatDuration(duration)
-                            val storageType = if (filePath.contains("/storage/emulated/0/")) "📱 Bộ nhớ trong" else "💾 Ổ nhớ ngoài"
-                            val displayName = "🎬 ${file.nameWithoutExtension}\n📁 ${file.parent?.split("/")?.lastOrNull() ?: "Unknown"} • $storageType\n⏱️ $durationText • 📦 $sizeText"
-                            items.add(FileItem(file, displayName, false, false))
-                        }
+                        val contentUri = ContentUris.withAppendedId(uri, id)
+                        val folderName = filePath.substringBeforeLast('/', missingDelimiterValue = "")
+                            .substringAfterLast('/', missingDelimiterValue = "Unknown")
+                        val sizeText = formatFileSize(fileSize)
+                        val durationText = formatDuration(duration)
+                        val storageType = if (filePath.contains("/storage/emulated/0/")) "📱 Bộ nhớ trong" else "💾 Ổ nhớ ngoài"
+                        val displayName = "🎬 ${fileName.substringBeforeLast('.')}\n📁 $folderName • $storageType\n⏱️ $durationText • 📦 $sizeText"
+                        val file = filePath.takeIf { it.isNotBlank() }?.let { File(it) }
+                        items.add(
+                            FileItem(
+                                file = file,
+                                uri = contentUri,
+                                displayName = displayName,
+                                isDirectory = false,
+                                isParentDirectory = false,
+                                kind = FileItemKind.VideoFile
+                            )
+                        )
                     }
                 }
             }
             
             // Add option to browse folders
-            items.add(0, FileItem(currentDirectory, "📂 Duyệt thư mục", true, false, FileItemKind.BrowseFolders))
+            items.add(
+                0,
+                FileItem(
+                    file = currentDirectory,
+                    displayName = "📂 Duyệt thư mục",
+                    isDirectory = true,
+                    isParentDirectory = false,
+                    kind = FileItemKind.BrowseFolders
+                )
+            )
             
             // Add USB storage option if available
             val usbStorages = getUsbStorages()
             if (usbStorages.isNotEmpty()) {
-                items.add(1, FileItem(usbStorages[0], "💾 USB Storage (${usbStorages.size} thiết bị)", true, false, FileItemKind.UsbStorages))
+                items.add(
+                    1,
+                    FileItem(
+                        file = usbStorages[0],
+                        displayName = "💾 USB Storage (${usbStorages.size} thiết bị)",
+                        isDirectory = true,
+                        isParentDirectory = false,
+                        kind = FileItemKind.UsbStorages
+                    )
+                )
+            } else {
+                val savedUsb = loadUsbTreeUri()
+                if (savedUsb != null) {
+                    items.add(
+                        1,
+                        FileItem(
+                            uri = savedUsb,
+                            displayName = "💾 USB (đã cấp quyền)",
+                            isDirectory = true,
+                            isParentDirectory = false,
+                            kind = FileItemKind.DocumentDirectory
+                        )
+                    )
+                } else {
+                    items.add(
+                        1,
+                        FileItem(
+                            displayName = "📂 Chọn thư mục USB",
+                            isDirectory = true,
+                            isParentDirectory = false,
+                            kind = FileItemKind.ChooseUsbFolder
+                        )
+                    )
+                }
             }
             
             allFiles = items
@@ -322,6 +417,8 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     private fun loadDirectory(directory: File) {
         try {
             isShowingMediaFiles = false
+            isShowingDocumentTree = false
+            documentDirStack.clear()
             currentDirectory = directory
             updateToolbarTitle()
             
@@ -332,11 +429,27 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             val items = mutableListOf<FileItem>()
             
             // Add back to media files option
-            items.add(FileItem(currentDirectory, "🔙 Quay lại danh sách video", true, true, FileItemKind.BackToMediaFiles))
+            items.add(
+                FileItem(
+                    file = currentDirectory,
+                    displayName = "🔙 Quay lại danh sách video",
+                    isDirectory = true,
+                    isParentDirectory = true,
+                    kind = FileItemKind.BackToMediaFiles
+                )
+            )
             
             // Add parent directory option if not at root
             if (directory.parent != null) {
-                items.add(FileItem(File(directory.parent!!), ".. (Thư mục cha)", true, true, FileItemKind.ParentDirectory))
+                items.add(
+                    FileItem(
+                        file = File(directory.parent!!),
+                        displayName = ".. (Thư mục cha)",
+                        isDirectory = true,
+                        isParentDirectory = true,
+                        kind = FileItemKind.ParentDirectory
+                    )
+                )
             }
             
             // Add directories and video files
@@ -374,6 +487,24 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             data = Uri.fromFile(file)
         }
         startActivity(intent)
+    }
+
+    private fun playVideoItem(item: FileItem) {
+        val uri = item.uri
+        val file = item.file
+        if (uri != null) {
+            val intent = Intent(this, VideoPlayerActivity::class.java).apply {
+                data = uri
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+            return
+        }
+        if (file != null) {
+            playVideo(file)
+            return
+        }
+        Toast.makeText(this, "Không thể mở video", Toast.LENGTH_SHORT).show()
     }
 
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
@@ -443,6 +574,14 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     }
     
     override fun onBackPressed() {
+        if (isShowingDocumentTree) {
+            if (documentDirStack.size > 1) {
+                navigateDocumentParent()
+            } else {
+                loadMediaFiles()
+            }
+            return
+        }
         if (isShowingMediaFiles) {
             super.onBackPressed()
         } else if (currentDirectory.parent != null) {
@@ -484,10 +623,113 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         playVideo(randomFile)
         finish()
     }
+
+    private fun chooseUsbFolder() {
+        openUsbTreeLauncher.launch(null)
+    }
+
+    private fun saveUsbTreeUri(uri: Uri) {
+        getSharedPreferences(PREFS_USB, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_USB_TREE_URI, uri.toString())
+            .apply()
+    }
+
+    private fun loadUsbTreeUri(): Uri? {
+        val s = getSharedPreferences(PREFS_USB, Context.MODE_PRIVATE)
+            .getString(KEY_USB_TREE_URI, null)
+            ?: return null
+        return try {
+            Uri.parse(s)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun loadDocumentDirectory(uri: Uri, resetStack: Boolean) {
+        val docDir = DocumentFile.fromTreeUri(this, uri)
+        if (docDir == null || !docDir.isDirectory) {
+            Toast.makeText(this, "Thư mục USB không hợp lệ", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        isShowingMediaFiles = false
+        isShowingDocumentTree = true
+
+        if (resetStack) {
+            documentDirStack.clear()
+            documentDirStack.add(uri)
+        } else {
+            val last = documentDirStack.lastOrNull()
+            if (last == null || last != uri) {
+                documentDirStack.add(uri)
+            }
+        }
+
+        updateToolbarTitle()
+
+        val children = docDir.listFiles()
+            .filter { it.isDirectory || (it.isFile && (it.name?.lowercase(Locale.ROOT)?.let { n -> n.endsWith(".mp4") || n.endsWith(".mkv") || n.endsWith(".avi") || n.endsWith(".mov") || n.endsWith(".wmv") || n.endsWith(".flv") || n.endsWith(".webm") || n.endsWith(".m4v") || n.endsWith(".3gp") } == true)) }
+            .sortedWith(compareBy<DocumentFile> { !it.isDirectory }.thenBy { (it.name ?: "").lowercase(Locale.ROOT) })
+
+        val items = mutableListOf<FileItem>()
+        items.add(
+            FileItem(
+                displayName = "🔙 Quay lại danh sách video",
+                isDirectory = true,
+                isParentDirectory = true,
+                kind = FileItemKind.BackToMediaFiles
+            )
+        )
+
+        if (documentDirStack.size > 1) {
+            items.add(
+                FileItem(
+                    uri = documentDirStack[documentDirStack.size - 2],
+                    displayName = ".. (Thư mục cha)",
+                    isDirectory = true,
+                    isParentDirectory = true,
+                    kind = FileItemKind.DocumentParentDirectory
+                )
+            )
+        }
+
+        for (child in children) {
+            val name = child.name ?: if (child.isDirectory) "Thư mục" else "Video"
+            val displayName = if (child.isDirectory) "📁 $name" else "🎬 ${name.substringBeforeLast('.')}"
+            items.add(
+                FileItem(
+                    uri = child.uri,
+                    displayName = displayName,
+                    isDirectory = child.isDirectory,
+                    isParentDirectory = false,
+                    kind = if (child.isDirectory) FileItemKind.DocumentDirectory else FileItemKind.VideoFile
+                )
+            )
+        }
+
+        allFiles = items
+        adapter.updateItems(items)
+    }
+
+    private fun navigateDocumentParent() {
+        if (documentDirStack.size <= 1) {
+            loadMediaFiles()
+            return
+        }
+        documentDirStack.removeAt(documentDirStack.lastIndex)
+        val parent = documentDirStack.lastOrNull()
+        if (parent != null) {
+            loadDocumentDirectory(parent, resetStack = false)
+        } else {
+            loadMediaFiles()
+        }
+    }
 }
 
 data class FileItem(
-    val file: File,
+    val file: File? = null,
+    val uri: Uri? = null,
     val displayName: String,
     val isDirectory: Boolean,
     val isParentDirectory: Boolean = false,
@@ -497,8 +739,11 @@ data class FileItem(
 enum class FileItemKind {
     BrowseFolders,
     UsbStorages,
+    ChooseUsbFolder,
     BackToMediaFiles,
     ParentDirectory,
     Directory,
+    DocumentParentDirectory,
+    DocumentDirectory,
     VideoFile
 }
