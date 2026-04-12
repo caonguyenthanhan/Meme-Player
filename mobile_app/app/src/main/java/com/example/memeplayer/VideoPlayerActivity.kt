@@ -820,6 +820,10 @@ class VideoPlayerActivity : AppCompatActivity() {
         unregisterReceiver(pipReceiver)
         player?.release()
         player = null
+        releasePreviewRetriever()
+    }
+
+    private fun releasePreviewRetriever() {
         previewRetriever?.release()
         previewRetriever = null
     }
