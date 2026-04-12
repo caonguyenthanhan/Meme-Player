@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.memeplayer.DirectoryBrowserActivity
@@ -16,7 +17,6 @@ import com.example.memeplayer.R
 import com.example.memeplayer.adapters.VideoAdapter
 import com.example.memeplayer.models.Video
 import com.google.android.material.button.MaterialButton
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,6 +27,7 @@ class HomeFragment : Fragment() {
     private lateinit var tvRecentVideosTitle: View
     private lateinit var videoAdapter: VideoAdapter
     private lateinit var btnBrowseVideos: MaterialButton
+    private lateinit var btnRandomPlay: MaterialButton
     private val recentVideoList = ArrayList<Video>()
     private val allVideoList = ArrayList<Video>()
 
@@ -40,6 +41,7 @@ class HomeFragment : Fragment() {
         recyclerRecentVideos = view.findViewById(R.id.recycler_recent_videos)
         tvRecentVideosTitle = view.findViewById(R.id.tv_recent_videos_title)
         btnBrowseVideos = view.findViewById(R.id.btn_browse_videos)
+        btnRandomPlay = view.findViewById(R.id.btn_random_play)
         
         // Thiết lập RecyclerView cho video với grid layout
         recyclerRecentVideos.layoutManager = GridLayoutManager(context, 2)
@@ -51,6 +53,13 @@ class HomeFragment : Fragment() {
             val intent = Intent(requireContext(), DirectoryBrowserActivity::class.java)
             startActivity(intent)
         }
+
+        btnRandomPlay.setOnClickListener {
+            val intent = Intent(requireContext(), DirectoryBrowserActivity::class.java).apply {
+                putExtra(DirectoryBrowserActivity.EXTRA_PLAY_RANDOM, true)
+            }
+            startActivity(intent)
+        }
         
         // Load video gần đây khi fragment được tạo
         loadRecentVideos()
@@ -59,7 +68,7 @@ class HomeFragment : Fragment() {
     }
     
     fun loadRecentVideos() {
-        CoroutineScope(Dispatchers.IO).launch {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val historyService = PlaybackHistoryService(requireContext())
             val recentHistory = historyService.getHistory().take(10) // Lấy 10 video gần đây nhất
             

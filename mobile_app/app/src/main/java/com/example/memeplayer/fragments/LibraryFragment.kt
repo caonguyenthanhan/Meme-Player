@@ -18,7 +18,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.provider.MediaStore
 import android.widget.Toast
-import kotlinx.coroutines.CoroutineScope
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,7 +54,7 @@ class LibraryFragment : Fragment() {
     }
     
     fun loadAllVideos() {
-        CoroutineScope(Dispatchers.IO).launch {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             val videoList = scanAllVideos()
             withContext(Dispatchers.Main) {
                 allVideoList.clear()

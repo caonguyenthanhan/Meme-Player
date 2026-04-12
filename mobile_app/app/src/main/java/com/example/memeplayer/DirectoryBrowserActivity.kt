@@ -25,6 +25,7 @@ import android.os.storage.StorageManager
 import android.os.storage.StorageVolume
 import android.os.Build
 import androidx.annotation.RequiresApi
+import kotlin.random.Random
 
 class DirectoryBrowserActivity : AppCompatActivity() {
     private lateinit var recyclerView: RecyclerView
@@ -32,10 +33,15 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     private lateinit var toolbar: Toolbar
     // private lateinit var swipeRefreshLayout: SwipeRefreshLayout
     private var currentDirectory: File = Environment.getExternalStorageDirectory()
-    private val videoExtensions = setOf("mp4", "avi", "mkv", "mov", "wmv", "flv", "webm", "m4v", "3gp")
     private var allFiles = listOf<FileItem>()
     private var isGridView = true
     private var isShowingMediaFiles = false
+
+    companion object {
+        const val EXTRA_PLAY_RANDOM = "extra_play_random"
+        private const val PREFS_RANDOM = "random_play"
+        private const val KEY_RANDOM_ROOT_PATH = "random_root_path"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,9 +49,13 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         
         setupToolbar()
          setupSwipeRefresh()
-         setupRecyclerView()
-         loadMediaFiles()
-     }
+        setupRecyclerView()
+        loadMediaFiles()
+
+        if (intent.getBooleanExtra(EXTRA_PLAY_RANDOM, false)) {
+            playRandomFromConfiguredFolder()
+        }
+    }
      
      private fun setupToolbar() {
          toolbar = findViewById(R.id.toolbar)
@@ -74,18 +84,12 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         updateLayoutManager()
         
         adapter = VideoFileAdapter { fileItem ->
-            if (fileItem.isDirectory) {
-                if (isShowingMediaFiles && fileItem.displayName.contains("Duyệt thư mục")) {
-                    loadDirectory(currentDirectory)
-                } else if (isShowingMediaFiles && fileItem.displayName.contains("USB Storage")) {
-                    showUsbStorageOptions()
-                } else if (!isShowingMediaFiles && fileItem.displayName.contains("Quay lại danh sách video")) {
-                    loadMediaFiles()
-                } else {
-                    loadDirectory(fileItem.file)
-                }
-            } else {
-                playVideo(fileItem.file)
+            when (fileItem.kind) {
+                FileItemKind.BrowseFolders -> loadDirectory(currentDirectory)
+                FileItemKind.UsbStorages -> showUsbStorageOptions()
+                FileItemKind.BackToMediaFiles -> loadMediaFiles()
+                FileItemKind.ParentDirectory, FileItemKind.Directory -> loadDirectory(fileItem.file)
+                FileItemKind.VideoFile -> playVideo(fileItem.file)
             }
         }
         recyclerView.adapter = adapter
@@ -275,12 +279,12 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             }
             
             // Add option to browse folders
-            items.add(0, FileItem(currentDirectory, "📂 Duyệt thư mục", true, false))
+            items.add(0, FileItem(currentDirectory, "📂 Duyệt thư mục", true, false, FileItemKind.BrowseFolders))
             
             // Add USB storage option if available
             val usbStorages = getUsbStorages()
             if (usbStorages.isNotEmpty()) {
-                items.add(1, FileItem(usbStorages[0], "💾 USB Storage (${usbStorages.size} thiết bị)", true, false))
+                items.add(1, FileItem(usbStorages[0], "💾 USB Storage (${usbStorages.size} thiết bị)", true, false, FileItemKind.UsbStorages))
             }
             
             allFiles = items
@@ -328,11 +332,11 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             val items = mutableListOf<FileItem>()
             
             // Add back to media files option
-            items.add(FileItem(currentDirectory, "🔙 Quay lại danh sách video", true, true))
+            items.add(FileItem(currentDirectory, "🔙 Quay lại danh sách video", true, true, FileItemKind.BackToMediaFiles))
             
             // Add parent directory option if not at root
             if (directory.parent != null) {
-                items.add(FileItem(File(directory.parent!!), ".. (Thư mục cha)", true, true))
+                items.add(FileItem(File(directory.parent!!), ".. (Thư mục cha)", true, true, FileItemKind.ParentDirectory))
             }
             
             // Add directories and video files
@@ -342,7 +346,15 @@ class DirectoryBrowserActivity : AppCompatActivity() {
                 } else {
                     "🎬 ${file.nameWithoutExtension}"
                 }
-                items.add(FileItem(file, displayName, file.isDirectory, false))
+                items.add(
+                    FileItem(
+                        file = file,
+                        displayName = displayName,
+                        isDirectory = file.isDirectory,
+                        isParentDirectory = false,
+                        kind = if (file.isDirectory) FileItemKind.Directory else FileItemKind.VideoFile
+                    )
+                )
             }
             
             allFiles = items
@@ -354,8 +366,7 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     }
 
     private fun isVideoFile(file: File): Boolean {
-        val extension = file.extension.lowercase()
-        return videoExtensions.contains(extension)
+        return RandomVideoPicker.isVideoFile(file)
     }
 
     private fun playVideo(file: File) {
@@ -403,6 +414,19 @@ class DirectoryBrowserActivity : AppCompatActivity() {
                 item.setIcon(if (isGridView) R.drawable.ic_view_list else R.drawable.ic_view_grid)
                 true
             }
+            R.id.action_set_random_folder -> {
+                if (isShowingMediaFiles) {
+                    Toast.makeText(this, "Hãy vào chế độ duyệt thư mục để chọn thư mục ngẫu nhiên", Toast.LENGTH_SHORT).show()
+                    return true
+                }
+                saveRandomRootPath(currentDirectory)
+                Toast.makeText(this, "Đã đặt thư mục ngẫu nhiên: ${currentDirectory.name}", Toast.LENGTH_SHORT).show()
+                true
+            }
+            R.id.action_play_random -> {
+                playRandomFromConfiguredFolder()
+                true
+            }
             else -> super.onOptionsItemSelected(item)
         }
     }
@@ -427,11 +451,54 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             loadMediaFiles()
         }
     }
+
+    private fun saveRandomRootPath(directory: File) {
+        getSharedPreferences(PREFS_RANDOM, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_RANDOM_ROOT_PATH, directory.absolutePath)
+            .apply()
+    }
+
+    private fun loadRandomRoot(): File? {
+        val path = getSharedPreferences(PREFS_RANDOM, Context.MODE_PRIVATE)
+            .getString(KEY_RANDOM_ROOT_PATH, null)
+            ?: return null
+        val dir = File(path)
+        if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return null
+        return dir
+    }
+
+    private fun playRandomFromConfiguredFolder() {
+        val root = if (!isShowingMediaFiles) currentDirectory else loadRandomRoot()
+        if (root == null) {
+            Toast.makeText(this, "Chưa đặt thư mục ngẫu nhiên. Hãy duyệt đến thư mục gốc rồi chọn “Đặt làm thư mục ngẫu nhiên”.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val randomFile = RandomVideoPicker.pickRandomVideoFile(root, Random.Default)
+        if (randomFile == null) {
+            Toast.makeText(this, "Không tìm thấy video trong thư mục đã chọn", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        playVideo(randomFile)
+        finish()
+    }
 }
 
 data class FileItem(
     val file: File,
     val displayName: String,
     val isDirectory: Boolean,
-    val isParentDirectory: Boolean = false
+    val isParentDirectory: Boolean = false,
+    val kind: FileItemKind = if (isDirectory) FileItemKind.Directory else FileItemKind.VideoFile
 )
+
+enum class FileItemKind {
+    BrowseFolders,
+    UsbStorages,
+    BackToMediaFiles,
+    ParentDirectory,
+    Directory,
+    VideoFile
+}

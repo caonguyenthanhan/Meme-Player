@@ -15,8 +15,11 @@ import com.google.android.exoplayer2.PlaybackParameters
 import com.google.android.exoplayer2.ui.PlayerView
 import android.os.Handler
 import android.os.Looper
+import android.content.ContentUris
 import android.content.Intent
 import androidx.activity.result.contract.ActivityResultContracts
+import android.database.Cursor
+import android.provider.MediaStore
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.Locale
@@ -850,14 +853,197 @@ class VideoPlayerActivity : AppCompatActivity() {
                 player?.play()
             }
             .setNeutralButton("Video tiếp theo") { _, _ ->
-                // TODO: Implement next video functionality
-                Toast.makeText(this, "Chức năng video tiếp theo sẽ được thêm sau", Toast.LENGTH_SHORT).show()
+                playNextVideo()
             }
             .setNegativeButton("Thoát") { _, _ ->
                 finish()
             }
             .setCancelable(false)
             .show()
+    }
+
+    private fun playNextVideo() {
+        val currentUri = currentVideoUri ?: return
+        val nextUri = findNextVideoUri(currentUri)
+        if (nextUri == null) {
+            Toast.makeText(this, "Không tìm thấy video tiếp theo", Toast.LENGTH_SHORT).show()
+            return
+        }
+        switchToVideo(nextUri)
+    }
+
+    private fun switchToVideo(videoUri: Uri) {
+        player?.release()
+        player = null
+        releasePreviewRetriever()
+
+        currentVideoUri = videoUri
+        currentVideoName = queryDisplayName(videoUri) ?: (videoUri.lastPathSegment?.substringAfterLast('/') ?: "Video")
+
+        val displayName = currentVideoName.substringBeforeLast('.').replace('_', ' ')
+        findViewById<TextView>(R.id.video_title).text = displayName
+
+        initializePlayer(videoUri)
+        showControls()
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        return try {
+            val cursor = contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            ) ?: return null
+            cursor.use {
+                if (!it.moveToFirst()) return null
+                val nameIndex = it.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                if (nameIndex < 0) return null
+                it.getString(nameIndex)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun findNextVideoUri(currentUri: Uri): Uri? {
+        return when (currentUri.scheme?.lowercase(Locale.ROOT)) {
+            "file" -> findNextFromFileUri(currentUri)
+            "content" -> findNextFromMediaStore(currentUri)
+            else -> null
+        }
+    }
+
+    private fun findNextFromFileUri(currentUri: Uri): Uri? {
+        val currentPath = currentUri.path ?: return null
+        val currentFile = java.io.File(currentPath)
+        val parent = currentFile.parentFile ?: return null
+        val siblings = parent.listFiles()
+            ?.filter { RandomVideoPicker.isVideoFile(it) }
+            ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+            ?: return null
+
+        if (siblings.size <= 1) return null
+
+        val index = siblings.indexOfFirst { it.absolutePath == currentFile.absolutePath }
+        if (index < 0) return null
+        val next = siblings[(index + 1) % siblings.size]
+        return Uri.fromFile(next)
+    }
+
+    private data class MediaStoreVideoInfo(
+        val id: Long,
+        val displayName: String?,
+        val dataPath: String?,
+        val relativePath: String?,
+        val collection: Uri
+    )
+
+    private fun findNextFromMediaStore(currentUri: Uri): Uri? {
+        val currentInfo = queryMediaStoreVideoInfo(currentUri) ?: return null
+
+        val selection: String
+        val selectionArgs: Array<String>
+
+        val relativePath = currentInfo.relativePath?.takeIf { it.isNotBlank() }
+        val parentDir = currentInfo.dataPath?.substringBeforeLast('/', missingDelimiterValue = "")
+            ?.takeIf { it.isNotBlank() }
+
+        if (relativePath != null) {
+            selection = "${MediaStore.Video.Media.RELATIVE_PATH} = ?"
+            selectionArgs = arrayOf(relativePath)
+        } else if (parentDir != null) {
+            selection = "${MediaStore.Video.Media.DATA} LIKE ?"
+            selectionArgs = arrayOf("$parentDir/%")
+        } else {
+            return null
+        }
+
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME
+        )
+
+        val sortOrder = "${MediaStore.Video.Media.DISPLAY_NAME} ASC"
+
+        val cursor = try {
+            contentResolver.query(
+                currentInfo.collection,
+                projection,
+                selection,
+                selectionArgs,
+                sortOrder
+            )
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+        cursor.use {
+            val idIndex = it.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+            val nameIndex = it.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+
+            var firstUri: Uri? = null
+            var foundCurrent = false
+
+            while (it.moveToNext()) {
+                val id = it.getLong(idIndex)
+                val name = it.getString(nameIndex)
+                val uri = ContentUris.withAppendedId(currentInfo.collection, id)
+
+                if (firstUri == null) firstUri = uri
+
+                if (foundCurrent) return uri
+
+                if (id == currentInfo.id || (currentInfo.displayName != null && name == currentInfo.displayName)) {
+                    foundCurrent = true
+                }
+            }
+
+            return if (foundCurrent) firstUri else null
+        }
+    }
+
+    private fun queryMediaStoreVideoInfo(uri: Uri): MediaStoreVideoInfo? {
+        val collection = if (uri.toString().contains("/internal/", ignoreCase = true)) {
+            MediaStore.Video.Media.INTERNAL_CONTENT_URI
+        } else {
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        }
+
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DATA,
+            MediaStore.Video.Media.RELATIVE_PATH
+        )
+
+        val cursor: Cursor = try {
+            contentResolver.query(uri, projection, null, null, null)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+        cursor.use {
+            if (!it.moveToFirst()) return null
+            val idIndex = it.getColumnIndex(MediaStore.Video.Media._ID)
+            val nameIndex = it.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+            val dataIndex = it.getColumnIndex(MediaStore.Video.Media.DATA)
+            val relIndex = it.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+
+            val id = if (idIndex >= 0) it.getLong(idIndex) else return null
+            val name = if (nameIndex >= 0) it.getString(nameIndex) else null
+            val dataPath = if (dataIndex >= 0) it.getString(dataIndex) else null
+            val relativePath = if (relIndex >= 0) it.getString(relIndex) else null
+
+            return MediaStoreVideoInfo(
+                id = id,
+                displayName = name,
+                dataPath = dataPath,
+                relativePath = relativePath,
+                collection = collection
+            )
+        }
     }
 
     private fun loadSrt(uri: android.net.Uri): List<Triple<Long, Long, String>> {

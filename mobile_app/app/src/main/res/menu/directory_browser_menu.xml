@@ -15,4 +15,16 @@
         android:icon="@drawable/ic_view_list"
         app:showAsAction="ifRoom" />
 
+    <item
+        android:id="@+id/action_play_random"
+        android:title="Phát ngẫu nhiên"
+        android:icon="@drawable/ic_shuffle"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_set_random_folder"
+        android:title="Đặt làm thư mục ngẫu nhiên"
+        android:icon="@drawable/ic_folder"
+        app:showAsAction="never" />
+
 </menu>
