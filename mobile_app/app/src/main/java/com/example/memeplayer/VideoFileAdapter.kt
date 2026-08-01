@@ -1,21 +1,32 @@
 package com.example.memeplayer
 
+import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
-import java.io.File
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.engine.DiskCacheStrategy
 
 class VideoFileAdapter(
     private val onItemClick: (FileItem) -> Unit
 ) : RecyclerView.Adapter<VideoFileAdapter.ViewHolder>() {
 
     private var items = listOf<FileItem>()
+    private var isGridMode = false
 
     fun updateItems(newItems: List<FileItem>) {
         items = newItems
+        notifyDataSetChanged()
+    }
+
+    fun setGridMode(enabled: Boolean) {
+        if (isGridMode == enabled) return
+        isGridMode = enabled
         notifyDataSetChanged()
     }
 
@@ -37,6 +48,7 @@ class VideoFileAdapter(
     override fun getItemCount(): Int = items.size
 
     inner class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+        private val thumbnailContainer: FrameLayout = itemView.findViewById(R.id.thumbnailContainer)
         private val iconImageView: ImageView = itemView.findViewById(R.id.iconImageView)
         private val nameTextView: TextView = itemView.findViewById(R.id.nameTextView)
         private val sizeTextView: TextView = itemView.findViewById(R.id.sizeTextView)
@@ -44,23 +56,41 @@ class VideoFileAdapter(
 
         fun bind(item: FileItem) {
             nameTextView.text = item.displayName
+            Glide.with(itemView).clear(iconImageView)
+            applyIconMode()
             
             when {
                 item.isParentDirectory -> {
                     iconImageView.setImageResource(R.drawable.ic_arrow_back)
-                    sizeTextView.text = "Quay lại"
-                    durationTextView.visibility = View.GONE
+                    iconImageView.imageTintList = defaultIconTint()
+                    sizeTextView.text = item.secondaryText.ifBlank { "Quay lại" }
+                    if (item.metaText.isBlank()) {
+                        durationTextView.visibility = View.GONE
+                    } else {
+                        durationTextView.text = item.metaText
+                        durationTextView.visibility = View.VISIBLE
+                    }
                 }
                 item.isDirectory -> {
                     iconImageView.setImageResource(R.drawable.ic_folder)
-                    sizeTextView.text = "Thư mục"
-                    durationTextView.visibility = View.GONE
+                    iconImageView.imageTintList = defaultIconTint()
+                    sizeTextView.text = item.secondaryText.ifBlank { "Thư mục" }
+                    if (item.metaText.isBlank()) {
+                        durationTextView.visibility = View.GONE
+                    } else {
+                        durationTextView.text = item.metaText
+                        durationTextView.visibility = View.VISIBLE
+                    }
                 }
                 else -> {
-                    iconImageView.setImageResource(R.drawable.ic_video)
-                    val fileSize = item.file?.length()
-                    sizeTextView.text = if (fileSize != null) formatFileSize(fileSize) else ""
-                    durationTextView.text = "Video"
+                    if (isGridMode) {
+                        bindVideoThumbnail(item)
+                    } else {
+                        iconImageView.setImageResource(R.drawable.ic_video)
+                        iconImageView.imageTintList = defaultIconTint()
+                    }
+                    sizeTextView.text = item.secondaryText.ifBlank { item.file?.length()?.let(::formatFileSize).orEmpty() }
+                    durationTextView.text = item.metaText.ifBlank { "Video" }
                     durationTextView.visibility = View.VISIBLE
                 }
             }
@@ -68,6 +98,39 @@ class VideoFileAdapter(
             itemView.setOnClickListener {
                 onItemClick(item)
             }
+        }
+
+        private fun bindVideoThumbnail(item: FileItem) {
+            iconImageView.imageTintList = null
+            iconImageView.scaleType = ImageView.ScaleType.CENTER_CROP
+            iconImageView.layoutParams = iconImageView.layoutParams.apply {
+                width = ViewGroup.LayoutParams.MATCH_PARENT
+                height = ViewGroup.LayoutParams.MATCH_PARENT
+            }
+
+            val thumbnailSource = item.uri ?: item.file
+            Glide.with(itemView)
+                .load(thumbnailSource)
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .centerCrop()
+                .placeholder(R.color.surface_container)
+                .error(R.drawable.ic_video_placeholder)
+                .into(iconImageView)
+        }
+
+        private fun applyIconMode() {
+            thumbnailContainer.background = ContextCompat.getDrawable(itemView.context, R.drawable.icon_background)
+            iconImageView.scaleType = ImageView.ScaleType.FIT_CENTER
+            iconImageView.layoutParams = iconImageView.layoutParams.apply {
+                width = dpToPx(32)
+                height = dpToPx(32)
+            }
+        }
+
+        private fun defaultIconTint(): ColorStateList {
+            return ColorStateList.valueOf(
+                ContextCompat.getColor(itemView.context, R.color.white)
+            )
         }
 
         private fun formatFileSize(bytes: Long): String {
@@ -81,6 +144,10 @@ class VideoFileAdapter(
                 kb >= 1 -> String.format("%.1f KB", kb)
                 else -> "$bytes B"
             }
+        }
+
+        private fun dpToPx(dp: Int): Int {
+            return (dp * itemView.resources.displayMetrics.density).toInt()
         }
     }
 }

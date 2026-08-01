@@ -5,12 +5,12 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.Switch
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.Fragment
 import com.example.memeplayer.R
+import com.example.memeplayer.core_lib.playback.PlaybackModePreferences
 
 class SettingsFragment : Fragment() {
 
@@ -18,8 +18,10 @@ class SettingsFragment : Fragment() {
     private lateinit var autoSubtitleSwitch: Switch
     private lateinit var videoEnhancerSwitch: Switch
     private lateinit var audioEnhancerSwitch: Switch
-    private lateinit var clearCacheButton: Button
-    private lateinit var userGuideButton: Button
+    private lateinit var audioOnlySwitch: Switch
+    private lateinit var clearCacheRow: View
+    private lateinit var userGuideRow: View
+    private lateinit var playbackModePreferences: PlaybackModePreferences
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -31,14 +33,16 @@ class SettingsFragment : Fragment() {
         autoSubtitleSwitch = view.findViewById(R.id.switch_auto_subtitle)
         videoEnhancerSwitch = view.findViewById(R.id.switch_video_enhancer)
         audioEnhancerSwitch = view.findViewById(R.id.switch_audio_enhancer)
-        clearCacheButton = view.findViewById(R.id.button_clear_cache)
-        userGuideButton = view.findViewById(R.id.button_user_guide)
+        audioOnlySwitch = view.findViewById(R.id.switch_audio_only)
+        clearCacheRow = view.findViewById(R.id.row_clear_cache)
+        userGuideRow = view.findViewById(R.id.row_user_guide)
+        playbackModePreferences = PlaybackModePreferences(requireContext())
         
-        clearCacheButton.setOnClickListener {
+        clearCacheRow.setOnClickListener {
             Toast.makeText(context, "Đã xóa cache", Toast.LENGTH_SHORT).show()
         }
 
-        userGuideButton.setOnClickListener {
+        userGuideRow.setOnClickListener {
             androidx.appcompat.app.AlertDialog.Builder(requireContext())
                 .setTitle(R.string.user_guide_title)
                 .setMessage(R.string.user_guide_text)
@@ -51,6 +55,7 @@ class SettingsFragment : Fragment() {
         autoSubtitleSwitch.isChecked = prefs.getBoolean("autoSubtitle", true)
         videoEnhancerSwitch.isChecked = prefs.getBoolean("videoEnhancer", true)
         audioEnhancerSwitch.isChecked = prefs.getBoolean("audioEnhancer", true)
+        audioOnlySwitch.isChecked = playbackModePreferences.isAudioOnlyEnabled()
         
         // Thiết lập sự kiện thay đổi cho các switch
         setupSwitchListeners()
@@ -87,6 +92,16 @@ class SettingsFragment : Fragment() {
             val prefs = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
             prefs.edit().putBoolean("audioEnhancer", isChecked).apply()
             val message = if (isChecked) "Đã bật cử chỉ chỉnh âm lượng" else "Đã tắt cử chỉ chỉnh âm lượng"
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+
+        audioOnlySwitch.setOnCheckedChangeListener { _, isChecked ->
+            playbackModePreferences.setAudioOnlyEnabled(isChecked)
+            val message = if (isChecked) {
+                "Audio-only sẽ ẩn hình và giữ phần âm thanh khi mở player"
+            } else {
+                "Audio-only đã tắt, player sẽ hiển thị hình bình thường"
+            }
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }

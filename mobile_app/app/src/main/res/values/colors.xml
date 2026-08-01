@@ -1,8 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Base -->
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-    <color name="primary_color">#2196F3</color>
-    <color name="primary_dark">#1976D2</color>
-    <color name="accent_color">#FF4081</color>
+
+    <!-- Design System - Dark Theme Palette -->
+    <color name="background">#131313</color>
+    <color name="surface">#131313</color>
+    <color name="surface_dim">#131313</color>
+    <color name="surface_container_lowest">#0e0e0e</color>
+    <color name="surface_container_low">#1c1b1b</color>
+    <color name="surface_container">#201f1f</color>
+    <color name="surface_container_high">#2a2a2a</color>
+    <color name="surface_container_highest">#353534</color>
+    <color name="surface_variant">#353534</color>
+    <color name="surface_bright">#393939</color>
+
+    <!-- Primary - Green Accent -->
+    <color name="primary">#00e471</color>
+    <color name="primary_container">#00ff7f</color>
+    <color name="primary_fixed">#63ff93</color>
+    <color name="on_primary">#003917</color>
+    <color name="on_primary_container">#007134</color>
+
+    <!-- On Surface -->
+    <color name="on_surface">#e5e2e1</color>
+    <color name="on_surface_variant">#b9cbb8</color>
+    <color name="on_background">#e5e2e1</color>
+
+    <!-- Outline -->
+    <color name="outline">#849584</color>
+    <color name="outline_variant">#3b4b3c</color>
+
+    <!-- Secondary - Yellow -->
+    <color name="secondary_fixed_dim">#e9c400</color>
+    <color name="secondary_container">#ffdb3c</color>
+
+    <!-- Error -->
+    <color name="error">#ffb4ab</color>
+    <color name="error_container">#93000a</color>
+
+    <!-- Glass border -->
+    <color name="glass_border">#3A3A3A</color>
+
+    <!-- Legacy - kept for compatibility -->
+    <color name="primary_color">#00e471</color>
+    <color name="primary_dark">#00b85a</color>
+    <color name="accent_color">#00e471</color>
 </resources>

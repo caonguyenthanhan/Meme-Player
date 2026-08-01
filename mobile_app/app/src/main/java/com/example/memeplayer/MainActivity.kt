@@ -4,8 +4,12 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
+import androidx.appcompat.app.AlertDialog
 import android.view.Menu
 import android.view.MenuItem
 import android.widget.Toast
@@ -39,6 +43,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Notification permission is optional; no action needed on denial */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -70,6 +78,7 @@ class MainActivity : AppCompatActivity() {
         
         // Kiểm tra và xin quyền file khi khởi động
         checkAndRequestStoragePermissions()
+        requestNotificationPermissionIfNeeded()
     }
 
     private fun loadFragment(fragment: Fragment): Boolean {
@@ -104,13 +113,9 @@ class MainActivity : AppCompatActivity() {
     }
     
     private fun checkAndRequestStoragePermissions() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.READ_MEDIA_VIDEO
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                readMediaVideoPermissionLauncher.launch(Manifest.permission.READ_MEDIA_VIDEO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!Environment.isExternalStorageManager()) {
+                showManageStoragePermissionDialog()
             } else {
                 loadVideosFromStorage()
             }
@@ -128,6 +133,68 @@ class MainActivity : AppCompatActivity() {
                 )
             } else {
                 loadVideosFromStorage()
+            }
+        }
+    }
+
+    private fun showManageStoragePermissionDialog() {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.manage_storage_permission_title))
+            .setMessage(getString(R.string.manage_storage_permission_desc))
+            .setPositiveButton(getString(R.string.manage_storage_permission_positive)) { _, _ ->
+                try {
+                    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                } catch (e: Exception) {
+                    val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                    startActivity(intent)
+                }
+            }
+            .setNegativeButton(getString(R.string.manage_storage_permission_negative)) { _, _ ->
+                requestStandardStoragePermissions()
+            }
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun requestStandardStoragePermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.READ_MEDIA_VIDEO
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                readMediaVideoPermissionLauncher.launch(Manifest.permission.READ_MEDIA_VIDEO)
+            } else {
+                loadVideosFromStorage()
+            }
+        } else {
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.READ_EXTERNAL_STORAGE
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+                    STORAGE_PERMISSION_CODE
+                )
+            } else {
+                loadVideosFromStorage()
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
     }
@@ -169,6 +236,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()) {
+            loadVideosFromStorage()
+        }
         tryDispatchHomeRefresh()
     }
 }

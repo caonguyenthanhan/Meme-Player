@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
+import androidx.appcompat.app.AlertDialog
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -14,7 +16,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
-import androidx.documentfile.provider.DocumentFile
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 // import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -28,17 +29,33 @@ import java.util.Locale
 import android.content.ContentUris
 import kotlin.random.Random
 
+import android.widget.TextView
+import com.google.android.material.button.MaterialButton
+import android.widget.LinearLayout
+import com.example.memeplayer.browser.DirectoryTreeNode
+import com.example.memeplayer.browser.DirectoryVideoEntry
+import com.example.memeplayer.browser.DocumentDirectoryTreeScanner
+import com.example.memeplayer.browser.LocalDirectoryTreeScanner
+import com.example.memeplayer.browser.indexDirectoryTree
+import com.example.memeplayer.core_lib.playlist.PlayerPlaylistEntry
+import com.example.memeplayer.core_lib.playlist.PlayerPlaylistResolver
+
 class DirectoryBrowserActivity : AppCompatActivity() {
     private lateinit var recyclerView: RecyclerView
     private lateinit var adapter: VideoFileAdapter
     private lateinit var toolbar: Toolbar
-    // private lateinit var swipeRefreshLayout: SwipeRefreshLayout
+    private lateinit var tvItemCount: TextView
+    private lateinit var btnPlayAll: MaterialButton
+    private lateinit var btnPlayRandom: MaterialButton
+    private lateinit var breadcrumbContainer: LinearLayout
     private var currentDirectory: File = Environment.getExternalStorageDirectory()
     private var allFiles = listOf<FileItem>()
     private var isGridView = true
     private var isShowingMediaFiles = false
     private var isShowingDocumentTree = false
-    private val documentDirStack = mutableListOf<Uri>()
+    private var currentTreeRoot: DirectoryTreeNode? = null
+    private var currentTreeIndex = emptyMap<String, DirectoryTreeNode>()
+    private val currentTreePathKeys = mutableListOf<String>()
 
     private val openUsbTreeLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -63,14 +80,22 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         private const val KEY_RANDOM_ROOT_PATH = "random_root_path"
         private const val PREFS_USB = "usb_access"
         private const val KEY_USB_TREE_URI = "usb_tree_uri"
+        private const val PREFS_BROWSER_VIEW = "browser_view"
+        private const val KEY_IS_GRID_VIEW = "is_grid_view"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_directory_browser)
+        isGridView = getSharedPreferences(PREFS_BROWSER_VIEW, Context.MODE_PRIVATE)
+            .getBoolean(KEY_IS_GRID_VIEW, false)
+        
+        tvItemCount = findViewById(R.id.tv_item_count)
+        btnPlayAll = findViewById(R.id.btn_play_all)
+        btnPlayRandom = findViewById(R.id.btn_play_random)
+        breadcrumbContainer = findViewById(R.id.breadcrumb_container)
         
         setupToolbar()
-         setupSwipeRefresh()
         setupRecyclerView()
         loadMediaFiles()
 
@@ -82,24 +107,16 @@ class DirectoryBrowserActivity : AppCompatActivity() {
      private fun setupToolbar() {
          toolbar = findViewById(R.id.toolbar)
          setSupportActionBar(toolbar)
-         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-         supportActionBar?.setDisplayShowHomeEnabled(true)
-         updateToolbarTitle()
+         supportActionBar?.setDisplayHomeAsUpEnabled(false) // Custom icon already handled in XML
+         supportActionBar?.setDisplayShowHomeEnabled(false)
+         supportActionBar?.setDisplayShowTitleEnabled(false) // Use custom TextView
+         
+         toolbar.setNavigationOnClickListener {
+             onBackPressedDispatcher.onBackPressed()
+         }
      }
      
-     private fun setupSwipeRefresh() {
-        // SwipeRefreshLayout temporarily disabled
-        // swipeRefreshLayout = findViewById<SwipeRefreshLayout>(R.id.swipeRefreshLayout)
-        // swipeRefreshLayout.setColorSchemeResources(
-        //     android.R.color.holo_blue_bright,
-        //     android.R.color.holo_green_light,
-        //     android.R.color.holo_orange_light
-        // )
-        // swipeRefreshLayout.setOnRefreshListener {
-        //     loadDirectory(currentDirectory)
-        //     swipeRefreshLayout.isRefreshing = false
-        // }
-    }
+     // Removed setupSwipeRefresh
 
     private fun setupRecyclerView() {
         recyclerView = findViewById(R.id.recyclerView)
@@ -111,12 +128,14 @@ class DirectoryBrowserActivity : AppCompatActivity() {
                 FileItemKind.UsbStorages -> showUsbStorageOptions()
                 FileItemKind.ChooseUsbFolder -> chooseUsbFolder()
                 FileItemKind.BackToMediaFiles -> loadMediaFiles()
-                FileItemKind.ParentDirectory, FileItemKind.Directory -> loadDirectory(fileItem.file ?: currentDirectory)
-                FileItemKind.DocumentParentDirectory -> navigateDocumentParent()
-                FileItemKind.DocumentDirectory -> fileItem.uri?.let { loadDocumentDirectory(it, resetStack = false) }
+                FileItemKind.ParentDirectory, FileItemKind.DocumentParentDirectory, FileItemKind.TreeParentDirectory -> navigateTreeParent()
+                FileItemKind.Directory -> fileItem.file?.let(::loadDirectory)
+                FileItemKind.DocumentDirectory -> fileItem.treeNodeKey?.let { openTreeNode(fileItem) } ?: fileItem.uri?.let { loadDocumentDirectory(it, resetStack = true) }
+                FileItemKind.TreeDirectory -> openTreeNode(fileItem)
                 FileItemKind.VideoFile -> playVideoItem(fileItem)
             }
         }
+        adapter.setGridMode(isGridView)
         recyclerView.adapter = adapter
     }
     
@@ -126,20 +145,54 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         } else {
             LinearLayoutManager(this)
         }
+        if (::adapter.isInitialized) {
+            adapter.setGridMode(isGridView)
+        }
     }
     
     private fun updateToolbarTitle() {
-        supportActionBar?.title = if (isShowingDocumentTree) {
-            val current = documentDirStack.lastOrNull()
-            current?.lastPathSegment?.takeIf { it.isNotBlank() } ?: "USB"
-        } else {
-            val pathParts = currentDirectory.absolutePath.split("/")
-            if (pathParts.size > 3) {
-                ".../${pathParts.takeLast(2).joinToString("/")}"
+        breadcrumbContainer.removeAllViews()
+        val inflater = android.view.LayoutInflater.from(this)
+        
+        // Root icon
+        val rootIcon = inflater.inflate(R.layout.item_breadcrumb_icon, breadcrumbContainer, false) as android.widget.ImageView
+        rootIcon.setImageResource(if (isShowingDocumentTree) R.drawable.ic_storage else R.drawable.ic_folder)
+        rootIcon.setOnClickListener {
+            if (isShowingDocumentTree) {
+                navigateToTreeRoot()
             } else {
-                currentDirectory.name.ifEmpty { "Thư mục gốc" }
+                if (isShowingMediaFiles) loadMediaFiles() else navigateToTreeRoot()
             }
         }
+        breadcrumbContainer.addView(rootIcon)
+
+        if (isShowingMediaFiles) {
+            addBreadcrumbChevron(inflater)
+            addBreadcrumbText(inflater, "Thư mục Media", true)
+            return
+        }
+
+        val breadcrumbNodes = currentTreePathKeys.mapNotNull { key -> currentTreeIndex[key] }
+        breadcrumbNodes.forEachIndexed { index, node ->
+            addBreadcrumbChevron(inflater)
+            val isLast = index == breadcrumbNodes.lastIndex
+            val tv = addBreadcrumbText(inflater, node.name, isLast)
+            if (!isLast) {
+                tv.setOnClickListener { navigateToTreeNode(node.key) }
+            }
+        }
+    }
+
+    private fun addBreadcrumbChevron(inflater: android.view.LayoutInflater) {
+        val chevron = inflater.inflate(R.layout.item_breadcrumb_chevron, breadcrumbContainer, false)
+        breadcrumbContainer.addView(chevron)
+    }
+
+    private fun addBreadcrumbText(inflater: android.view.LayoutInflater, text: String, isLast: Boolean): TextView {
+        val tv = inflater.inflate(if (isLast) R.layout.item_breadcrumb_text_active else R.layout.item_breadcrumb_text_inactive, breadcrumbContainer, false) as TextView
+        tv.text = text
+        breadcrumbContainer.addView(tv)
+        return tv
     }
 
     private fun getUsbStorages(): List<File> {
@@ -211,6 +264,9 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     
     @RequiresApi(Build.VERSION_CODES.N)
      private fun getVolumePath(volume: StorageVolume): String? {
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+             return volume.directory?.absolutePath
+         }
          return try {
              val getPathMethod = volume.javaClass.getMethod("getPath")
              getPathMethod.invoke(volume) as? String
@@ -236,37 +292,39 @@ class DirectoryBrowserActivity : AppCompatActivity() {
              return
          }
          
-         if (usbStorages.size == 1) {
-             // Directly browse the single USB storage
-             loadDirectory(usbStorages[0])
-         } else {
-             // Show selection dialog for multiple USB storages
-             val options = usbStorages.mapIndexed { index, file ->
-                 "💾 USB ${index + 1}: ${file.name}"
-             }.toMutableList()
+         // Always show selection dialog to allow choosing SAF or local storage
+         val options = usbStorages.mapIndexed { index, file ->
+             val name = file.name
+             if (name.contains("sdcard", ignoreCase = true) || name.contains("sd", ignoreCase = true)) {
+                 "💾 Thẻ nhớ SD: $name"
+             } else {
+                 "💾 USB ngoài: $name"
+             }
+         }.toMutableList()
 
-             options.add("📂 Chọn thư mục USB")
-             val optionsArray = options.toTypedArray()
-             
-             androidx.appcompat.app.AlertDialog.Builder(this)
-                 .setTitle("Chọn USB Storage")
-                 .setItems(optionsArray) { _, which ->
-                     if (which == usbStorages.size) {
-                         chooseUsbFolder()
-                         return@setItems
-                     }
-                     loadDirectory(usbStorages[which])
+         options.add("📂 Chọn thư mục USB")
+         val optionsArray = options.toTypedArray()
+         
+         androidx.appcompat.app.AlertDialog.Builder(this)
+             .setTitle("Chọn bộ nhớ ngoài")
+             .setItems(optionsArray) { _, which ->
+                 if (which == usbStorages.size) {
+                     chooseUsbFolder()
+                     return@setItems
                  }
-                 .setNegativeButton("Hủy", null)
-                 .show()
-         }
+                 loadDirectory(usbStorages[which])
+             }
+             .setNegativeButton("Hủy", null)
+             .show()
      }
 
     private fun loadMediaFiles() {
         try {
             isShowingMediaFiles = true
             isShowingDocumentTree = false
-            documentDirStack.clear()
+            currentTreeRoot = null
+            currentTreeIndex = emptyMap()
+            currentTreePathKeys.clear()
             supportActionBar?.title = "Video trên thiết bị"
             
             val items = mutableListOf<FileItem>()
@@ -343,47 +401,51 @@ class DirectoryBrowserActivity : AppCompatActivity() {
                 )
             )
             
-            // Add USB storage option if available
+            // Always show the option to choose a USB folder so users can choose a new folder via SAF
+            items.add(
+                1,
+                FileItem(
+                    displayName = "📂 Chọn thư mục USB",
+                    isDirectory = true,
+                    isParentDirectory = false,
+                    kind = FileItemKind.ChooseUsbFolder
+                )
+            )
+            
+            // Show the saved USB tree if it exists
+            val savedUsb = loadUsbTreeUri()
+            if (savedUsb != null) {
+                items.add(
+                    1,
+                    FileItem(
+                        uri = savedUsb,
+                        displayName = "💾 USB (đã cấp quyền)",
+                        isDirectory = true,
+                        isParentDirectory = false,
+                        kind = FileItemKind.DocumentDirectory,
+                        secondaryText = "Quét sâu toàn bộ thư mục USB"
+                    )
+                )
+            }
+            
+            // Add detected physical USB/SD storage options
             val usbStorages = getUsbStorages()
             if (usbStorages.isNotEmpty()) {
                 items.add(
                     1,
                     FileItem(
                         file = usbStorages[0],
-                        displayName = "💾 USB Storage (${usbStorages.size} thiết bị)",
+                        displayName = "💾 Thiết bị lưu trữ (${usbStorages.size} thiết bị)",
                         isDirectory = true,
                         isParentDirectory = false,
                         kind = FileItemKind.UsbStorages
                     )
                 )
-            } else {
-                val savedUsb = loadUsbTreeUri()
-                if (savedUsb != null) {
-                    items.add(
-                        1,
-                        FileItem(
-                            uri = savedUsb,
-                            displayName = "💾 USB (đã cấp quyền)",
-                            isDirectory = true,
-                            isParentDirectory = false,
-                            kind = FileItemKind.DocumentDirectory
-                        )
-                    )
-                } else {
-                    items.add(
-                        1,
-                        FileItem(
-                            displayName = "📂 Chọn thư mục USB",
-                            isDirectory = true,
-                            isParentDirectory = false,
-                            kind = FileItemKind.ChooseUsbFolder
-                        )
-                    )
-                }
             }
             
             allFiles = items
             adapter.updateItems(items)
+            updateItemCount(items)
             
         } catch (e: Exception) {
             Toast.makeText(this, "Không thể tải video: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -415,71 +477,46 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     }
 
     private fun loadDirectory(directory: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            showManageStoragePermissionDialog()
+            return
+        }
         try {
             isShowingMediaFiles = false
             isShowingDocumentTree = false
-            documentDirStack.clear()
-            currentDirectory = directory
-            updateToolbarTitle()
-            
-            val files = directory.listFiles()?.filter { file ->
-                file.isDirectory || isVideoFile(file)
-            }?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() }) ?: emptyList()
-            
-            val items = mutableListOf<FileItem>()
-            
-            // Add back to media files option
-            items.add(
-                FileItem(
-                    file = currentDirectory,
-                    displayName = "🔙 Quay lại danh sách video",
-                    isDirectory = true,
-                    isParentDirectory = true,
-                    kind = FileItemKind.BackToMediaFiles
-                )
-            )
-            
-            // Add parent directory option if not at root
-            if (directory.parent != null) {
-                items.add(
-                    FileItem(
-                        file = File(directory.parent!!),
-                        displayName = ".. (Thư mục cha)",
-                        isDirectory = true,
-                        isParentDirectory = true,
-                        kind = FileItemKind.ParentDirectory
-                    )
-                )
+            val treeRoot = LocalDirectoryTreeScanner.scan(directory)
+            if (treeRoot == null) {
+                Toast.makeText(this, "Không thể quét thư mục đã chọn", Toast.LENGTH_SHORT).show()
+                return
             }
-            
-            // Add directories and video files
-            files.forEach { file ->
-                val displayName = if (file.isDirectory) {
-                    "📁 ${file.name}"
-                } else {
-                    "🎬 ${file.nameWithoutExtension}"
-                }
-                items.add(
-                    FileItem(
-                        file = file,
-                        displayName = displayName,
-                        isDirectory = file.isDirectory,
-                        isParentDirectory = false,
-                        kind = if (file.isDirectory) FileItemKind.Directory else FileItemKind.VideoFile
-                    )
-                )
-            }
-            
-            allFiles = items
-            adapter.updateItems(items)
-            
+            currentTreeRoot = treeRoot
+            currentTreeIndex = indexDirectoryTree(treeRoot)
+            currentTreePathKeys.clear()
+            currentTreePathKeys.add(treeRoot.key)
+            renderCurrentTreeNode()
         } catch (e: Exception) {
             Toast.makeText(this, "Không thể truy cập thư mục: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun isVideoFile(file: File): Boolean {
-        return RandomVideoPicker.isVideoFile(file)
+    private fun showManageStoragePermissionDialog() {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.manage_storage_permission_title))
+            .setMessage(getString(R.string.manage_storage_permission_desc))
+            .setPositiveButton(getString(R.string.manage_storage_permission_positive)) { _, _ ->
+                try {
+                    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivity(intent)
+                } catch (e: Exception) {
+                    val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                    startActivity(intent)
+                }
+            }
+            .setNegativeButton(getString(R.string.manage_storage_permission_negative), null)
+            .setCancelable(false)
+            .show()
     }
 
     private fun playVideo(file: File) {
@@ -507,8 +544,196 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         Toast.makeText(this, "Không thể mở video", Toast.LENGTH_SHORT).show()
     }
 
+    private fun renderCurrentTreeNode() {
+        val node = currentTreePathKeys.lastOrNull()?.let { currentTreeIndex[it] } ?: return
+        node.file?.let { currentDirectory = it }
+        updateToolbarTitle()
+
+        val items = mutableListOf<FileItem>()
+        items.add(
+            FileItem(
+                displayName = "🔙 Quay lại danh sách video",
+                isDirectory = true,
+                isParentDirectory = true,
+                kind = FileItemKind.BackToMediaFiles,
+                secondaryText = "Danh sách Media"
+            )
+        )
+
+        if (currentTreePathKeys.size > 1) {
+            items.add(
+                FileItem(
+                    displayName = ".. (Thư mục cha)",
+                    isDirectory = true,
+                    isParentDirectory = true,
+                    kind = FileItemKind.TreeParentDirectory,
+                    secondaryText = "Điều hướng lên cấp trên"
+                )
+            )
+        }
+
+        node.childDirectories.forEach { child ->
+            val folderMeta = buildList {
+                if (child.totalFolderCount > 0) add("${child.totalFolderCount} thư mục con")
+                add("${child.totalVideoCount} video")
+            }.joinToString(" • ")
+            items.add(
+                FileItem(
+                    file = child.file,
+                    uri = child.uri,
+                    displayName = child.name,
+                    isDirectory = true,
+                    kind = FileItemKind.TreeDirectory,
+                    secondaryText = if (child.relativePath.isBlank()) "Thư mục hiện tại" else child.relativePath,
+                    metaText = folderMeta,
+                    treeNodeKey = child.key
+                )
+            )
+        }
+
+        node.allVideos.forEach { video ->
+            items.add(
+                video.toFileItemForNode(node)
+            )
+        }
+
+        btnPlayAll.setOnClickListener {
+            val firstVideo = node.allVideos.firstOrNull()
+            if (firstVideo == null) {
+                Toast.makeText(this, "Không tìm thấy video để phát", Toast.LENGTH_SHORT).show()
+            } else {
+                playVideoEntry(firstVideo, node)
+            }
+        }
+
+        btnPlayRandom.setOnClickListener {
+            val allVideos = node.allVideos
+            if (allVideos.isEmpty()) {
+                Toast.makeText(this, "Không tìm thấy video nào để phát ngẫu nhiên", Toast.LENGTH_SHORT).show()
+            } else {
+                val shuffled = allVideos.shuffled()
+                playVideoEntry(shuffled.first(), node = null, overridePlaylist = shuffled)
+            }
+        }
+
+        allFiles = items
+        adapter.updateItems(items)
+        updateItemCount(items)
+    }
+
+    private fun navigateToTreeRoot() {
+        val root = currentTreeRoot ?: run {
+            loadMediaFiles()
+            return
+        }
+        currentTreePathKeys.clear()
+        currentTreePathKeys.add(root.key)
+        renderCurrentTreeNode()
+    }
+
+    private fun navigateToTreeNode(nodeKey: String) {
+        if (!currentTreeIndex.containsKey(nodeKey)) return
+        while (currentTreePathKeys.isNotEmpty() && currentTreePathKeys.last() != nodeKey) {
+            currentTreePathKeys.removeAt(currentTreePathKeys.lastIndex)
+        }
+        if (currentTreePathKeys.isEmpty()) {
+            currentTreePathKeys.add(nodeKey)
+        }
+        renderCurrentTreeNode()
+    }
+
+    private fun openTreeNode(item: FileItem) {
+        val nodeKey = item.treeNodeKey ?: return
+        if (!currentTreeIndex.containsKey(nodeKey)) return
+        currentTreePathKeys.add(nodeKey)
+        renderCurrentTreeNode()
+    }
+
+    private fun navigateTreeParent() {
+        if (currentTreePathKeys.size <= 1) {
+            loadMediaFiles()
+            return
+        }
+        currentTreePathKeys.removeAt(currentTreePathKeys.lastIndex)
+        renderCurrentTreeNode()
+    }
+
+    private fun playVideoEntry(
+        video: DirectoryVideoEntry,
+        node: DirectoryTreeNode? = null,
+        overridePlaylist: List<DirectoryVideoEntry>? = null
+    ) {
+        val videoItem = FileItem(
+            file = video.file,
+            uri = video.uri,
+            displayName = video.name,
+            isDirectory = false,
+            kind = FileItemKind.VideoFile
+        )
+        val sourceList = overridePlaylist ?: node?.allVideos.orEmpty()
+        val playlistEntries = sourceList.map { entry ->
+            PlayerPlaylistEntry(
+                uriString = (entry.uri ?: entry.file?.let(Uri::fromFile))?.toString().orEmpty(),
+                title = entry.name.substringBeforeLast('.'),
+                subtitle = entry.relativeDirectoryPath.ifBlank { "Thư mục hiện tại" }
+            )
+        }.filter { it.uriString.isNotBlank() }
+
+        if (playlistEntries.isNotEmpty()) {
+            startPlayerWithPlaylist(
+                item = videoItem,
+                playlistEntries = playlistEntries,
+                playlistTitle = if (overridePlaylist != null) "Phát ngẫu nhiên" else if (node?.name?.isNotBlank() == true) node.name else "Folder Queue"
+            )
+        } else {
+            playVideoItem(videoItem)
+        }
+    }
+
+    private fun startPlayerWithPlaylist(
+        item: FileItem,
+        playlistEntries: List<PlayerPlaylistEntry>,
+        playlistTitle: String
+    ) {
+        val uri = item.uri ?: item.file?.let(Uri::fromFile)
+        if (uri == null) {
+            Toast.makeText(this, "Không thể mở video", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val intent = Intent(this, VideoPlayerActivity::class.java).apply {
+            data = uri
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        PlayerPlaylistResolver.attachPlaylist(intent, playlistTitle, playlistEntries)
+        startActivity(intent)
+    }
+
+    private fun DirectoryVideoEntry.toFileItemForNode(node: DirectoryTreeNode): FileItem {
+        val folderLabel = relativePathFromNode(node, this).ifBlank { "Thư mục hiện tại" }
+        return FileItem(
+            file = file,
+            uri = uri,
+            displayName = name.substringBeforeLast('.'),
+            isDirectory = false,
+            kind = FileItemKind.VideoFile,
+            secondaryText = folderLabel,
+            metaText = formatFileSize(sizeBytes)
+        )
+    }
+
+    private fun relativePathFromNode(node: DirectoryTreeNode, video: DirectoryVideoEntry): String {
+        val nodePath = node.relativePath.trim('/')
+        val videoPath = video.relativeDirectoryPath.trim('/')
+        if (videoPath.isBlank()) return ""
+        if (nodePath.isBlank()) return videoPath
+        return videoPath.removePrefix("$nodePath/").takeIf { it != videoPath } ?: ""
+    }
+
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
         menuInflater.inflate(R.menu.directory_browser_menu, menu)
+        menu?.findItem(R.id.action_toggle_view)
+            ?.setIcon(if (isGridView) R.drawable.ic_view_list else R.drawable.ic_view_grid)
         
         val searchItem = menu?.findItem(R.id.action_search)
         val searchView = searchItem?.actionView as? SearchView
@@ -532,26 +757,29 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             android.R.id.home -> {
                 if (isShowingMediaFiles) {
                     finish()
-                } else if (currentDirectory.parent != null) {
-                    loadDirectory(File(currentDirectory.parent!!))
                 } else {
-                    loadMediaFiles()
+                    navigateTreeParent()
                 }
                 true
             }
             R.id.action_toggle_view -> {
                 isGridView = !isGridView
+                getSharedPreferences(PREFS_BROWSER_VIEW, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_IS_GRID_VIEW, isGridView)
+                    .apply()
                 updateLayoutManager()
                 item.setIcon(if (isGridView) R.drawable.ic_view_list else R.drawable.ic_view_grid)
                 true
             }
             R.id.action_set_random_folder -> {
-                if (isShowingMediaFiles) {
-                    Toast.makeText(this, "Hãy vào chế độ duyệt thư mục để chọn thư mục ngẫu nhiên", Toast.LENGTH_SHORT).show()
+                val localRoot = currentTreeRoot?.file
+                if (isShowingMediaFiles || isShowingDocumentTree || localRoot == null) {
+                    Toast.makeText(this, "Hãy vào chế độ duyệt thư mục cục bộ để chọn thư mục ngẫu nhiên", Toast.LENGTH_SHORT).show()
                     return true
                 }
-                saveRandomRootPath(currentDirectory)
-                Toast.makeText(this, "Đã đặt thư mục ngẫu nhiên: ${currentDirectory.name}", Toast.LENGTH_SHORT).show()
+                saveRandomRootPath(localRoot)
+                Toast.makeText(this, "Đã đặt thư mục ngẫu nhiên: ${localRoot.name}", Toast.LENGTH_SHORT).show()
                 true
             }
             R.id.action_play_random -> {
@@ -571,23 +799,14 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             }
         }
         adapter.updateItems(filteredItems)
+        updateItemCount(filteredItems)
     }
     
     override fun onBackPressed() {
-        if (isShowingDocumentTree) {
-            if (documentDirStack.size > 1) {
-                navigateDocumentParent()
-            } else {
-                loadMediaFiles()
-            }
-            return
-        }
         if (isShowingMediaFiles) {
             super.onBackPressed()
-        } else if (currentDirectory.parent != null) {
-            loadDirectory(File(currentDirectory.parent!!))
         } else {
-            loadMediaFiles()
+            navigateTreeParent()
         }
     }
 
@@ -608,19 +827,44 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     }
 
     private fun playRandomFromConfiguredFolder() {
-        val root = if (!isShowingMediaFiles) currentDirectory else loadRandomRoot()
+        val node = if (!isShowingMediaFiles) {
+            currentTreePathKeys.lastOrNull()?.let { currentTreeIndex[it] }
+        } else {
+            null
+        }
+
+        if (node != null) {
+            val allVideos = node.allVideos
+            if (allVideos.isEmpty()) {
+                Toast.makeText(this, "Không tìm thấy video nào trong thư mục hiện tại để phát ngẫu nhiên", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val shuffled = allVideos.shuffled()
+            playVideoEntry(shuffled.first(), node = null, overridePlaylist = shuffled)
+            finish()
+            return
+        }
+
+        // Fallback: sử dụng thư mục cấu hình sẵn
+        val root = loadRandomRoot()
         if (root == null) {
-            Toast.makeText(this, "Chưa đặt thư mục ngẫu nhiên. Hãy duyệt đến thư mục gốc rồi chọn “Đặt làm thư mục ngẫu nhiên”.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Chưa đặt thư mục ngẫu nhiên. Hãy duyệt đến một thư mục rồi chọn “Đặt làm thư mục ngẫu nhiên”.", Toast.LENGTH_LONG).show()
             return
         }
 
-        val randomFile = RandomVideoPicker.pickRandomVideoFile(root, Random.Default)
-        if (randomFile == null) {
-            Toast.makeText(this, "Không tìm thấy video trong thư mục đã chọn", Toast.LENGTH_SHORT).show()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            showManageStoragePermissionDialog()
             return
         }
 
-        playVideo(randomFile)
+        val treeRoot = LocalDirectoryTreeScanner.scan(root)
+        if (treeRoot == null || treeRoot.allVideos.isEmpty()) {
+            Toast.makeText(this, "Không tìm thấy video nào trong thư mục ngẫu nhiên đã đặt", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val shuffled = treeRoot.allVideos.shuffled()
+        playVideoEntry(shuffled.first(), node = null, overridePlaylist = shuffled)
         finish()
     }
 
@@ -629,10 +873,15 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     }
 
     private fun saveUsbTreeUri(uri: Uri) {
-        getSharedPreferences(PREFS_USB, Context.MODE_PRIVATE)
-            .edit()
+        getSharedPreferences(PREFS_USB, Context.MODE_PRIVATE).edit()
             .putString(KEY_USB_TREE_URI, uri.toString())
             .apply()
+    }
+
+    private fun getSavedUsbTreeUri(): Uri? {
+        val uriString = getSharedPreferences(PREFS_USB, Context.MODE_PRIVATE)
+            .getString(KEY_USB_TREE_URI, null)
+        return if (uriString != null) Uri.parse(uriString) else null
     }
 
     private fun loadUsbTreeUri(): Uri? {
@@ -647,103 +896,26 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     }
 
     private fun loadDocumentDirectory(uri: Uri, resetStack: Boolean) {
-        val docDir = DocumentFile.fromTreeUri(this, uri)
-        if (docDir == null || !docDir.isDirectory) {
+        val treeRoot = DocumentDirectoryTreeScanner.scan(this, uri)
+        if (treeRoot == null) {
             Toast.makeText(this, "Thư mục USB không hợp lệ", Toast.LENGTH_SHORT).show()
             return
         }
-
         isShowingMediaFiles = false
         isShowingDocumentTree = true
-
-        if (resetStack) {
-            documentDirStack.clear()
-            documentDirStack.add(uri)
-        } else {
-            val last = documentDirStack.lastOrNull()
-            if (last == null || last != uri) {
-                documentDirStack.add(uri)
-            }
-        }
-
-        updateToolbarTitle()
-
-        val children = docDir.listFiles()
-            .filter { it.isDirectory || (it.isFile && (it.name?.lowercase(Locale.ROOT)?.let { n -> n.endsWith(".mp4") || n.endsWith(".mkv") || n.endsWith(".avi") || n.endsWith(".mov") || n.endsWith(".wmv") || n.endsWith(".flv") || n.endsWith(".webm") || n.endsWith(".m4v") || n.endsWith(".3gp") } == true)) }
-            .sortedWith(compareBy<DocumentFile> { !it.isDirectory }.thenBy { (it.name ?: "").lowercase(Locale.ROOT) })
-
-        val items = mutableListOf<FileItem>()
-        items.add(
-            FileItem(
-                displayName = "🔙 Quay lại danh sách video",
-                isDirectory = true,
-                isParentDirectory = true,
-                kind = FileItemKind.BackToMediaFiles
-            )
-        )
-
-        if (documentDirStack.size > 1) {
-            items.add(
-                FileItem(
-                    uri = documentDirStack[documentDirStack.size - 2],
-                    displayName = ".. (Thư mục cha)",
-                    isDirectory = true,
-                    isParentDirectory = true,
-                    kind = FileItemKind.DocumentParentDirectory
-                )
-            )
-        }
-
-        for (child in children) {
-            val name = child.name ?: if (child.isDirectory) "Thư mục" else "Video"
-            val displayName = if (child.isDirectory) "📁 $name" else "🎬 ${name.substringBeforeLast('.')}"
-            items.add(
-                FileItem(
-                    uri = child.uri,
-                    displayName = displayName,
-                    isDirectory = child.isDirectory,
-                    isParentDirectory = false,
-                    kind = if (child.isDirectory) FileItemKind.DocumentDirectory else FileItemKind.VideoFile
-                )
-            )
-        }
-
-        allFiles = items
-        adapter.updateItems(items)
+        currentTreeRoot = treeRoot
+        currentTreeIndex = indexDirectoryTree(treeRoot)
+        currentTreePathKeys.clear()
+        currentTreePathKeys.add(treeRoot.key)
+        renderCurrentTreeNode()
     }
 
-    private fun navigateDocumentParent() {
-        if (documentDirStack.size <= 1) {
-            loadMediaFiles()
-            return
-        }
-        documentDirStack.removeAt(documentDirStack.lastIndex)
-        val parent = documentDirStack.lastOrNull()
-        if (parent != null) {
-            loadDocumentDirectory(parent, resetStack = false)
-        } else {
-            loadMediaFiles()
-        }
+    private fun updateItemCount(items: List<FileItem>) {
+        val videoCount = items.count { it.kind == FileItemKind.VideoFile }
+        val folderCount = items.count { it.kind == FileItemKind.TreeDirectory || it.kind == FileItemKind.Directory || it.kind == FileItemKind.DocumentDirectory }
+        val countText = mutableListOf<String>()
+        if (folderCount > 0) countText.add("$folderCount Folders")
+        if (videoCount > 0) countText.add("$videoCount Videos")
+        tvItemCount.text = if (countText.isEmpty()) "0 Items" else countText.joinToString(" • ")
     }
-}
-
-data class FileItem(
-    val file: File? = null,
-    val uri: Uri? = null,
-    val displayName: String,
-    val isDirectory: Boolean,
-    val isParentDirectory: Boolean = false,
-    val kind: FileItemKind = if (isDirectory) FileItemKind.Directory else FileItemKind.VideoFile
-)
-
-enum class FileItemKind {
-    BrowseFolders,
-    UsbStorages,
-    ChooseUsbFolder,
-    BackToMediaFiles,
-    ParentDirectory,
-    Directory,
-    DocumentParentDirectory,
-    DocumentDirectory,
-    VideoFile
 }

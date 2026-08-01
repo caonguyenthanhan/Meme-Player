@@ -1,0 +1,10 @@
+{
+  "thumbnailBucketMs": 250,
+  "previewCacheEntries": 48,
+  "storyboardSheetCacheEntries": 6,
+  "waveformBarCount": 96,
+  "waveformMaxSamples": 20000,
+  "shotSampleIntervalMs": 2000,
+  "maxSceneSamples": 180,
+  "smartPreviewSnapRadiusMs": 2000
+}

@@ -3,10 +3,11 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="6dp"
+    android:layout_marginHorizontal="8dp"
+    android:layout_marginTop="6dp"
     app:cardBackgroundColor="#1E1E1E"
     app:cardCornerRadius="12dp"
-    app:cardElevation="6dp"
+    app:cardElevation="2dp"
     android:foreground="?android:attr/selectableItemBackground"
     android:clickable="true"
     android:focusable="true">
@@ -14,79 +15,73 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="16dp">
+        android:gravity="center_vertical"
+        android:minHeight="88dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="12dp">
 
-        <!-- Icon with background -->
         <FrameLayout
-            android:layout_width="64dp"
-            android:layout_height="64dp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginBottom="12dp"
+            android:id="@+id/thumbnailContainer"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
             android:background="@drawable/icon_background">
             
             <ImageView
                 android:id="@+id/iconImageView"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
                 android:layout_gravity="center"
-                android:src="@drawable/ic_video"
-                app:tint="@color/white" />
+                android:src="@drawable/ic_video" />
                 
         </FrameLayout>
 
-        <!-- File name -->
-        <TextView
-            android:id="@+id/nameTextView"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Video Name"
-            android:textColor="@color/white"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            android:gravity="center"
-            android:maxLines="2"
-            android:ellipsize="end"
-            android:lineSpacingExtra="2dp" />
-
-        <!-- File info container -->
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal"
-            android:gravity="center">
-            
-            <!-- File size -->
+            android:layout_marginStart="14dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/nameTextView"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:lineSpacingExtra="2dp"
+                android:maxLines="2"
+                android:text="Video Name"
+                android:textColor="@color/white"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
             <TextView
                 android:id="@+id/sizeTextView"
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
+                android:layout_marginTop="4dp"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:text="Size"
                 android:textColor="#AAAAAA"
                 android:textSize="11sp"
-                android:gravity="center"
-                android:drawableTop="@drawable/ic_storage"
-                android:drawablePadding="4dp"
-                android:drawableTint="#AAAAAA" />
-                
-            <!-- Duration (for videos) -->
-            <TextView
-                android:id="@+id/durationTextView"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="Duration"
-                android:textColor="#AAAAAA"
-                android:textSize="11sp"
-                android:gravity="center"
-                android:drawableTop="@drawable/ic_time"
-                android:drawablePadding="4dp"
-                android:drawableTint="#AAAAAA"
-                android:visibility="gone" />
-                
+                android:textStyle="normal" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/durationTextView"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/bg_duration_badge"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp"
+            android:text="Duration"
+            android:textColor="@color/on_surface"
+            android:textSize="11sp"
+            android:visibility="gone" />
 
     </LinearLayout>
 

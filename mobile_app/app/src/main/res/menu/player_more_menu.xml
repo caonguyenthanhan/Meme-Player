@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/action_previous_video"
+        android:title="Previous Video" />
+    <item
+        android:id="@+id/action_next_video"
+        android:title="Next Video" />
+    <item
+        android:id="@+id/action_subtitle_pick"
+        android:title="Pick Subtitle" />
+    <item
+        android:id="@+id/action_subtitle_style"
+        android:title="Edit Subtitle Style" />
+    <item
+        android:id="@+id/action_subtitle_defaults"
+        android:title="Default Subtitle Settings" />
+    <item
+        android:id="@+id/action_rotate"
+        android:title="Rotate" />
+    <item
+        android:id="@+id/action_pip"
+        android:title="Picture in Picture" />
+</menu>

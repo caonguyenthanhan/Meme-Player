@@ -4,6 +4,63 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [1.8.2] - 2026-06-30
+
+### Fixed
+- Khắc phục lỗi không quét được USB gắn ngoài (OTG) bằng cách luôn hiển thị shortcut Chọn thư mục USB (mở SAF) và USB đã cấp quyền trên màn hình chính, ngăn việc thẻ nhớ SD che khuất lối vào của USB.
+- Thay thế hàm lấy đường dẫn volume qua reflection bằng API chính thức `StorageVolume.getDirectory()` trên Android 11+ (API 30+), tăng độ tin cậy và tránh bị hệ điều hành chặn.
+- Cập nhật hộp thoại lựa chọn thiết bị lưu trữ ngoài để luôn cung cấp tùy chọn chọn thư mục qua SAF, cho phép cấp quyền lại hoặc chọn USB ngoài mọi lúc.
+
+## [1.8.1] - 2026-06-21
+
+### Fixed
+- Sửa lỗi không hiển thị thông báo điều khiển phát nền (Background Media Notification) bằng cách xuất bản dịch vụ `PlaybackService` ra hệ thống (`exported="true"`). Điều này giúp tiến trình `SystemUI` của Android kết nối được với dịch vụ và hiển thị giao diện thông báo.
+- Bổ sung hành động `android.intent.action.MEDIA_BUTTON` vào bộ lọc ý định của dịch vụ nhằm tiếp nhận các phím bấm vật lý từ tai nghe hoặc thiết bị Bluetooth.
+- Thay đổi cơ chế khởi chạy từ `startForegroundService` sang `startService` để đồng bộ hoàn toàn với trình quản lý Foreground tự động của thư viện Google Media3.
+
+## [1.8.0] - 2026-06-21
+
+### Added
+- Hỗ trợ quyền truy cập tất cả tệp (`MANAGE_EXTERNAL_STORAGE`) trên các thiết bị chạy Android 11+ nhằm cho phép quét và hiển thị video từ các thư mục ẩn đặc biệt như `.gl`, `.ntx`, hoặc các thư mục có tệp `.nomedia`.
+- Thêm thuộc tính `requestLegacyExternalStorage="true"` trong Manifest nhằm hỗ trợ truy cập bộ nhớ ngoài trên các thiết bị Android 10.
+- Tích hợp hộp thoại giải thích quyền và tự động chuyển hướng đến màn hình cài đặt của hệ thống.
+- Bổ sung chuỗi tài nguyên ngôn ngữ tiếng Việt hỗ trợ hiển thị hộp thoại xin quyền All Files Access.
+
+## [1.7.0] - 2026-06-21
+
+### Added
+- Tích hợp thông báo phát nền (Background Playback Notification) đầy đủ với các nút điều khiển: Phát/Tạm dừng (Play/Pause), Bài trước (Previous), Bài tiếp theo (Next), và Tắt nhanh (Stop).
+- Hỗ trợ lưu và phục hồi toàn bộ danh sách phát (Playlist) trong nền thông qua `BackgroundPlaybackSnapshot`.
+- Yêu cầu quyền gửi thông báo (`POST_NOTIFICATIONS`) khi khởi động ứng dụng trên Android 13+.
+- Tự động mở lại đúng video đang phát khi nhấn vào thông báo phát nền.
+
+### Changed
+- Mở rộng chức năng phát nền cho tất cả chế độ (không còn bị giới hạn chỉ ở chế độ Audio Only).
+
+## [1.6.0] - 2026-06-21
+
+### Added
+- Tích hợp nút **Shuffle** (Phát ngẫu nhiên) trực tiếp trên thanh công cụ của màn hình Duyệt thư mục.
+- Hỗ trợ phát ngẫu nhiên đệ quy toàn bộ video trong thư mục hiện tại và các thư mục con.
+- Hỗ trợ xáo trộn ngẫu nhiên trên toàn bộ các loại hình lưu trữ: Bộ nhớ trong, Thẻ nhớ SD, và thiết bị USB ngoại vi (qua Scoped Storage / SAF).
+
+### Changed
+- Cải thiện cơ chế phát ngẫu nhiên từ cấu hình: tự động xây dựng danh sách phát đã xáo trộn thay vì chỉ chọn phát một video đơn lẻ.
+- Tối ưu hóa hiệu năng quét và lập chỉ mục cây thư mục bằng cách tận dụng dữ liệu bộ nhớ cache có sẵn thay vì quét lại đĩa cứng.
+
+## [1.3.3] - 2026-06-15
+
+
+### Fixed
+- Nút xoay màn hình hoạt động ổn định, không bị ghi đè handler.
+- PiP hoạt động ổn định, giữ tỷ lệ khung hình theo PlayerView.
+- Mở màn hình chọn file phụ đề ổn định hơn (fallback OpenDocument/GetContent).
+- Chỉnh kiểu chữ phụ đề áp dụng đúng (chuẩn hoá font family).
+- Vị trí phụ đề tự căn theo chiều cao thanh điều khiển, tránh che nội dung.
+
+### Changed
+- Cụm điều khiển playback được đặt gần đáy màn hình thay vì ở giữa.
+
 ## [1.3.2] - 2026-04-12
 
 ### Added
@@ -15,4 +72,3 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 
 ### Changed
 - Ràng buộc coroutine theo vòng đời Fragment để tránh leak.
-

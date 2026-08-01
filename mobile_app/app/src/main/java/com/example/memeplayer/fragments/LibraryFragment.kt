@@ -1,127 +1,301 @@
 package com.example.memeplayer.fragments
-
+import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
+import android.widget.Toast
+import androidx.core.widget.addTextChangedListener
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.memeplayer.R
+import com.example.memeplayer.adapters.PlaylistAdapter
 import com.example.memeplayer.adapters.VideoAdapter
+import com.example.memeplayer.core_lib.playlist.PlaylistRepository
+import com.example.memeplayer.core_lib.playlist.PlaylistSummary
+import com.example.memeplayer.library.LibraryPlaylistActionHelper
+import com.example.memeplayer.library.LibraryPlaylistBackupManager
+import com.example.memeplayer.library.LibraryPlaylistDialogHelper
+import com.example.memeplayer.library.LibraryPlaylistPlayerLauncher
+import com.example.memeplayer.library.LibraryVideoFilterHelper
+import com.example.memeplayer.library.LibraryVideoTimeFilter
+import com.example.memeplayer.library.LibraryVideoActionHelper
+import com.example.memeplayer.library.LibraryVideoScanner
+import com.example.memeplayer.models.Playlist
 import com.example.memeplayer.models.Video
-import com.example.memeplayer.PlaybackHistoryService
-import com.example.memeplayer.DirectoryBrowserActivity
-import android.content.Intent
-import android.content.ContentUris
-import android.database.Cursor
-import android.net.Uri
-import android.provider.MediaStore
-import android.widget.Toast
-import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class LibraryFragment : Fragment() {
-
+    private lateinit var recyclerPlaylists: RecyclerView
     private lateinit var recyclerAllVideos: RecyclerView
     private lateinit var videoAdapter: VideoAdapter
-    private lateinit var historyService: PlaybackHistoryService
+    private lateinit var playlistAdapter: PlaylistAdapter
+    private lateinit var searchEditText: TextInputEditText
+    private lateinit var createPlaylistButton: MaterialButton
+    private lateinit var exportPlaylistButton: MaterialButton
+    private lateinit var importPlaylistButton: MaterialButton
+    private lateinit var tagFilterScrollView: HorizontalScrollView
+    private lateinit var tagChipGroup: ChipGroup
+    private lateinit var timeFilterScrollView: HorizontalScrollView
+    private lateinit var timeChipGroup: ChipGroup
+    private lateinit var playlistRepository: PlaylistRepository
+    private lateinit var playlistBackupManager: LibraryPlaylistBackupManager
+    private lateinit var videoScanner: LibraryVideoScanner
     private val allVideoList = ArrayList<Video>()
+    private var availableTags: List<String> = emptyList()
+    private var selectedTag: String? = null
+    private var selectedTagVideoUris: Set<String> = emptySet()
+    private var selectedTimeFilter: LibraryVideoTimeFilter = LibraryVideoTimeFilter.ALL
+    private var searchQuery: String = ""
+    private val exportPlaylistLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            exportPlaylistsToUri(uri)
+        }
+    }
+    private val importPlaylistLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            importPlaylistsFromUri(uri)
+        }
+    }
 
     override fun onCreateView(
-        inflater: LayoutInflater, container: ViewGroup?,
+        inflater: LayoutInflater,
+        container: ViewGroup?,
         savedInstanceState: Bundle?
-    ): View? {
+    ): View {
         val view = inflater.inflate(R.layout.fragment_library, container, false)
-        
-        // Khởi tạo views
-        recyclerAllVideos = view.findViewById(R.id.recycler_playlists)
-        
-        // Khởi tạo history service
-        historyService = PlaybackHistoryService(requireContext())
-        
-        // Thiết lập RecyclerView cho video với grid layout
+
+        recyclerPlaylists = view.findViewById(R.id.recycler_playlists)
+        recyclerAllVideos = view.findViewById(R.id.recycler_library_videos)
+        searchEditText = view.findViewById(R.id.edit_library_search)
+        createPlaylistButton = view.findViewById(R.id.btn_create_playlist)
+        exportPlaylistButton = view.findViewById(R.id.btn_export_playlists)
+        importPlaylistButton = view.findViewById(R.id.btn_import_playlists)
+        tagFilterScrollView = view.findViewById(R.id.scroll_library_tags)
+        tagChipGroup = view.findViewById(R.id.chip_group_library_tags)
+        timeFilterScrollView = view.findViewById(R.id.scroll_library_time_filters)
+        timeChipGroup = view.findViewById(R.id.chip_group_library_time_filters)
+        playlistRepository = PlaylistRepository.getInstance(requireContext())
+        playlistBackupManager = LibraryPlaylistBackupManager(requireContext().contentResolver, playlistRepository)
+        videoScanner = LibraryVideoScanner(requireContext().contentResolver)
+
+        playlistAdapter = PlaylistAdapter(
+            onPlaylistClick = { summary -> openPlaylist(summary) },
+            onPlaylistLongClick = { summary ->
+                LibraryPlaylistActionHelper.showPlaylistActionsDialog(
+                    fragment = this,
+                    summary = summary,
+                    playlistRepository = playlistRepository,
+                    onLibraryDataChanged = ::refreshLibraryFilters
+                )
+            }
+        )
+        recyclerPlaylists.layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
+        recyclerPlaylists.adapter = playlistAdapter
+
+        videoAdapter = VideoAdapter(
+            videoList = allVideoList,
+            onVideoMoreClick = { video ->
+                LibraryVideoActionHelper.showVideoActionsDialog(
+                    fragment = this,
+                    video = video,
+                    playlistRepository = playlistRepository,
+                    onLibraryDataChanged = ::refreshLibraryFilters
+                )
+            }
+        )
         recyclerAllVideos.layoutManager = GridLayoutManager(context, 2)
-        videoAdapter = VideoAdapter(allVideoList)
         recyclerAllVideos.adapter = videoAdapter
-        
-        // Load tất cả video khi fragment được tạo
+
+        searchEditText.addTextChangedListener { text ->
+            searchQuery = text?.toString().orEmpty().trim()
+            filterAndRenderVideos()
+            loadPlaylistSummaries()
+        }
+
+        createPlaylistButton.setOnClickListener {
+            showCreatePlaylistDialog()
+        }
+        exportPlaylistButton.setOnClickListener {
+            exportPlaylistLauncher.launch("meme-player-playlists.json")
+        }
+        importPlaylistButton.setOnClickListener {
+            importPlaylistLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
+        renderTimeFilterChips()
+
         loadAllVideos()
-        
+        refreshLibraryFilters()
         return view
     }
-    
+
     fun loadAllVideos() {
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-            val videoList = scanAllVideos()
+            val videoList = videoScanner.scanAllVideos()
             withContext(Dispatchers.Main) {
                 allVideoList.clear()
                 allVideoList.addAll(videoList)
-                videoAdapter.notifyDataSetChanged()
-                
-                if (videoList.isNotEmpty()) {
-                    Toast.makeText(context, "Thư viện: ${videoList.size} video", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "Không tìm thấy video nào", Toast.LENGTH_SHORT).show()
+                filterAndRenderVideos()
+
+                if (videoList.isEmpty()) {
+                    Toast.makeText(context, getString(R.string.library_no_videos_found), Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
-    
-    private fun scanAllVideos(): List<Video> {
-        val videoList = mutableListOf<Video>()
-        val projection = arrayOf(
-            MediaStore.Video.Media._ID,
-            MediaStore.Video.Media.DISPLAY_NAME,
-            MediaStore.Video.Media.DURATION,
-            MediaStore.Video.Media.SIZE,
-            MediaStore.Video.Media.DATA
-        )
-        
-        val selection = "${MediaStore.Video.Media.DURATION} >= ?"
-        val selectionArgs = arrayOf("1000") // Chỉ lấy video dài hơn 1 giây
-        val sortOrder = "${MediaStore.Video.Media.DISPLAY_NAME} ASC"
-        
-        val cursor: Cursor? = requireContext().contentResolver.query(
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            projection,
-            selection,
-            selectionArgs,
-            sortOrder
-        )
-        
-        cursor?.use {
-            val idColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-            val nameColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-            val durationColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
-            val sizeColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
-            val dataColumn = it.getColumnIndexOrThrow(MediaStore.Video.Media.DATA)
-            
-            while (it.moveToNext()) {
-                val id = it.getLong(idColumn)
-                val name = it.getString(nameColumn)
-                val duration = it.getLong(durationColumn)
-                val size = it.getLong(sizeColumn)
-                val path = it.getString(dataColumn)
-                
-                val contentUri = ContentUris.withAppendedId(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                    id
-                )
-                
-                val video = Video(
-                    name = name,
-                    path = path,
-                    uri = contentUri,
-                    duration = duration,
-                    size = size
-                )
-                videoList.add(video)
+
+    private fun loadPlaylistSummaries() {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val summaries = playlistRepository.getPlaylistSummaries(
+                query = searchQuery,
+                selectedTag = selectedTag
+            )
+            withContext(Dispatchers.Main) {
+                playlistAdapter.updateData(summaries)
             }
         }
-        
-        return videoList
     }
+
+    private fun filterAndRenderVideos() {
+        videoAdapter.updateData(
+            LibraryVideoFilterHelper.filterVideos(
+                videos = allVideoList,
+                searchQuery = searchQuery,
+                selectedTag = selectedTag,
+                selectedTagVideoUris = selectedTagVideoUris,
+                selectedTimeFilter = selectedTimeFilter
+            )
+        )
+    }
+
+    private fun refreshLibraryFilters() {
+        loadPlaylistSummaries()
+        refreshAvailableTags()
+        filterAndRenderVideos()
+    }
+
+    private fun refreshAvailableTags() {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val tags = playlistRepository.getAllTags()
+            val activeTagUris = selectedTag?.let { playlistRepository.getVideoUrisByTag(it) }.orEmpty()
+            withContext(Dispatchers.Main) {
+                availableTags = tags
+                selectedTagVideoUris = activeTagUris
+                if (selectedTag != null && availableTags.contains(selectedTag).not()) {
+                    selectedTag = null
+                    selectedTagVideoUris = emptySet()
+                }
+                renderTagChips()
+                filterAndRenderVideos()
+            }
+        }
+    }
+
+    private fun renderTagChips() {
+        val showFilters = availableTags.isNotEmpty()
+        tagFilterScrollView.visibility = if (showFilters) View.VISIBLE else View.GONE
+
+        if (!showFilters) {
+            return
+        }
+        LibraryVideoFilterHelper.renderTagChips(
+            fragment = this,
+            chipGroup = tagChipGroup,
+            selectedTag = selectedTag,
+            availableTags = availableTags
+        ) { tagValue ->
+            if (selectedTag == tagValue) {
+                return@renderTagChips
+            }
+            selectedTag = tagValue
+            refreshLibraryFilters()
+        }
+    }
+
+    private fun renderTimeFilterChips() {
+        timeFilterScrollView.visibility = View.VISIBLE
+        LibraryVideoFilterHelper.renderTimeFilterChips(
+            fragment = this,
+            chipGroup = timeChipGroup,
+            selectedTimeFilter = selectedTimeFilter
+        ) { filterValue ->
+            if (selectedTimeFilter == filterValue) {
+                return@renderTimeFilterChips
+            }
+            selectedTimeFilter = filterValue
+            filterAndRenderVideos()
+        }
+    }
+
+    private fun showCreatePlaylistDialog() {
+        LibraryPlaylistDialogHelper.showCreatePlaylistDialog(this) { playlistName ->
+            if (playlistName.isBlank()) {
+                Toast.makeText(context, getString(R.string.library_playlist_name_required), Toast.LENGTH_SHORT).show()
+                return@showCreatePlaylistDialog
+            }
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                playlistRepository.savePlaylist(Playlist(name = playlistName))
+                withContext(Dispatchers.Main) {
+                    refreshLibraryFilters()
+                    Toast.makeText(context, getString(R.string.library_playlist_created), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun exportPlaylistsToUri(uri: android.net.Uri) {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                playlistBackupManager.exportToUri(uri)
+            }.onSuccess {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, getString(R.string.library_export_success), Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, getString(R.string.library_export_failed), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun importPlaylistsFromUri(uri: android.net.Uri) {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                playlistBackupManager.importFromUri(uri)
+            }.onSuccess {
+                withContext(Dispatchers.Main) {
+                    refreshLibraryFilters()
+                    Toast.makeText(context, getString(R.string.library_import_success), Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, getString(R.string.library_import_failed), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun openPlaylist(summary: PlaylistSummary) {
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val playlist = playlistRepository.getPlaylist(summary.id)
+            withContext(Dispatchers.Main) {
+                if (playlist == null || playlist.items.isEmpty()) {
+                    Toast.makeText(context, getString(R.string.library_playlist_empty), Toast.LENGTH_SHORT).show()
+                    return@withContext
+                }
+                startActivity(LibraryPlaylistPlayerLauncher.buildIntent(requireContext(), playlist))
+            }
+        }
+    }
+
 }

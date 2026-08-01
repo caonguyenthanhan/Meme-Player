@@ -11,9 +11,14 @@ data class SubtitleSettings(
     val fontSize: Float = 18f,
     val textColor: Int = -1, // White
     val backgroundColor: Int = 0x80000000.toInt(), // Semi-transparent black
-    val fontStyle: String = "Default",
+    val fontStyle: String = "default",
     val opacity: Float = 0.53f,
-    val isEnabled: Boolean = false
+    val isEnabled: Boolean = false,
+    val strokeColor: Int = 0xFF000000.toInt(),
+    val strokeWidth: Float = 0f,
+    val subtitleDelayMs: Long = 0L,
+    val translationEnabled: Boolean = false,
+    val translationLanguageTag: String = "en"
 )
 
 class SubtitlePreferencesService(private val context: Context) {

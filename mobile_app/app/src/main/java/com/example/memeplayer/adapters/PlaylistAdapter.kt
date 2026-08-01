@@ -6,10 +6,20 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import com.example.memeplayer.R
-import com.example.memeplayer.models.Playlist
+import com.example.memeplayer.core_lib.playlist.PlaylistSummary
 
-class PlaylistAdapter(private val playlistList: List<Playlist>) : 
+class PlaylistAdapter(
+    private val onPlaylistClick: (PlaylistSummary) -> Unit,
+    private val onPlaylistLongClick: (PlaylistSummary) -> Unit = {}
+) :
     RecyclerView.Adapter<PlaylistAdapter.PlaylistViewHolder>() {
+    private val playlistList = mutableListOf<PlaylistSummary>()
+
+    fun updateData(items: List<PlaylistSummary>) {
+        playlistList.clear()
+        playlistList.addAll(items)
+        notifyDataSetChanged()
+    }
 
     class PlaylistViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         val nameTextView: TextView = itemView.findViewById(R.id.text_playlist_name)
@@ -25,12 +35,15 @@ class PlaylistAdapter(private val playlistList: List<Playlist>) :
     override fun onBindViewHolder(holder: PlaylistViewHolder, position: Int) {
         val playlist = playlistList[position]
         holder.nameTextView.text = playlist.name
-        holder.countTextView.text = "${playlist.videoCount} video"
-        
-        // Thiết lập sự kiện click cho item
+        val itemCount = playlist.videoCount
+        val itemLabel = if (itemCount == 1) "video" else "videos"
+        holder.countTextView.text = "$itemCount $itemLabel"
         holder.itemView.setOnClickListener {
-            // Xử lý khi người dùng nhấn vào playlist
-            // Ví dụ: mở danh sách video trong playlist
+            onPlaylistClick(playlist)
+        }
+        holder.itemView.setOnLongClickListener {
+            onPlaylistLongClick(playlist)
+            true
         }
     }
 
