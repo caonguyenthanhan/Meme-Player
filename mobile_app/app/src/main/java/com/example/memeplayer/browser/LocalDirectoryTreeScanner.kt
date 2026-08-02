@@ -4,15 +4,29 @@ import com.example.memeplayer.RandomVideoPicker
 import java.io.File
 import java.util.LinkedHashMap
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 object LocalDirectoryTreeScanner {
-    fun scan(root: File): DirectoryTreeNode? {
+    private val cache = ConcurrentHashMap<String, DirectoryTreeNode>()
+
+    fun invalidateAll() {
+        cache.clear()
+    }
+
+    fun scan(root: File, forceRefresh: Boolean = false): DirectoryTreeNode? {
         if (!root.exists() || !root.isDirectory || !root.canRead()) return null
+        val canonicalRoot = safeCanonical(root)
+        val cacheKey = canonicalRoot.absolutePath
+        if (forceRefresh) {
+            cache.remove(cacheKey)
+        } else {
+            cache[cacheKey]?.let { return it }
+        }
         return buildNode(
-            scanRoot = safeCanonical(root),
-            currentDirectory = safeCanonical(root),
+            scanRoot = canonicalRoot,
+            currentDirectory = canonicalRoot,
             visitedDirectories = mutableSetOf()
-        )
+        )?.also { cache[cacheKey] = it }
     }
 
     private fun buildNode(

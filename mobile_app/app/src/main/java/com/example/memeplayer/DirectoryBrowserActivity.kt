@@ -39,6 +39,10 @@ import com.example.memeplayer.browser.LocalDirectoryTreeScanner
 import com.example.memeplayer.browser.indexDirectoryTree
 import com.example.memeplayer.core_lib.playlist.PlayerPlaylistEntry
 import com.example.memeplayer.core_lib.playlist.PlayerPlaylistResolver
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class DirectoryBrowserActivity : AppCompatActivity() {
     private lateinit var recyclerView: RecyclerView
@@ -97,6 +101,21 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         
         setupToolbar()
         setupRecyclerView()
+        
+        val swipeRefresh = findViewById<androidx.swiperefreshlayout.widget.SwipeRefreshLayout>(R.id.swipeRefreshLayout)
+        swipeRefresh.setOnRefreshListener {
+            com.example.memeplayer.browser.LocalDirectoryTreeScanner.invalidateAll()
+            com.example.memeplayer.browser.DocumentDirectoryTreeScanner.invalidateAll()
+            val documentRootUri = currentTreeRoot?.uri
+            if (isShowingDocumentTree && documentRootUri != null) {
+                loadDocumentDirectory(documentRootUri, resetStack = false, forceRefresh = true)
+            } else if (!isShowingMediaFiles) {
+                loadDirectory(currentDirectory, forceRefresh = true)
+            } else {
+                swipeRefresh.isRefreshing = false
+            }
+        }
+        
         loadMediaFiles()
 
         if (intent.getBooleanExtra(EXTRA_PLAY_RANDOM, false)) {
@@ -476,26 +495,36 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadDirectory(directory: File) {
+    private fun loadDirectory(directory: File, forceRefresh: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
             showManageStoragePermissionDialog()
             return
         }
-        try {
-            isShowingMediaFiles = false
-            isShowingDocumentTree = false
-            val treeRoot = LocalDirectoryTreeScanner.scan(directory)
-            if (treeRoot == null) {
-                Toast.makeText(this, "Không thể quét thư mục đã chọn", Toast.LENGTH_SHORT).show()
-                return
+        val swipeRefresh = findViewById<androidx.swiperefreshlayout.widget.SwipeRefreshLayout>(R.id.swipeRefreshLayout)
+        swipeRefresh.isRefreshing = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val treeRoot = LocalDirectoryTreeScanner.scan(directory, forceRefresh)
+                withContext(Dispatchers.Main) {
+                    if (treeRoot == null) {
+                        Toast.makeText(this@DirectoryBrowserActivity, "Không thể quét thư mục đã chọn", Toast.LENGTH_SHORT).show()
+                    } else {
+                        isShowingMediaFiles = false
+                        isShowingDocumentTree = false
+                        currentTreeRoot = treeRoot
+                        currentTreeIndex = indexDirectoryTree(treeRoot)
+                        currentTreePathKeys.clear()
+                        currentTreePathKeys.add(treeRoot.key)
+                        renderCurrentTreeNode()
+                    }
+                    swipeRefresh.isRefreshing = false
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@DirectoryBrowserActivity, "Không thể truy cập thư mục: ${e.message}", Toast.LENGTH_SHORT).show()
+                    swipeRefresh.isRefreshing = false
+                }
             }
-            currentTreeRoot = treeRoot
-            currentTreeIndex = indexDirectoryTree(treeRoot)
-            currentTreePathKeys.clear()
-            currentTreePathKeys.add(treeRoot.key)
-            renderCurrentTreeNode()
-        } catch (e: Exception) {
-            Toast.makeText(this, "Không thể truy cập thư mục: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -857,15 +886,19 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             return
         }
 
-        val treeRoot = LocalDirectoryTreeScanner.scan(root)
-        if (treeRoot == null || treeRoot.allVideos.isEmpty()) {
-            Toast.makeText(this, "Không tìm thấy video nào trong thư mục ngẫu nhiên đã đặt", Toast.LENGTH_SHORT).show()
-            return
-        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            val treeRoot = LocalDirectoryTreeScanner.scan(root)
+            withContext(Dispatchers.Main) {
+                if (treeRoot == null || treeRoot.allVideos.isEmpty()) {
+                    Toast.makeText(this@DirectoryBrowserActivity, "Không tìm thấy video nào trong thư mục ngẫu nhiên đã đặt", Toast.LENGTH_SHORT).show()
+                    return@withContext
+                }
 
-        val shuffled = treeRoot.allVideos.shuffled()
-        playVideoEntry(shuffled.first(), node = null, overridePlaylist = shuffled)
-        finish()
+                val shuffled = treeRoot.allVideos.shuffled()
+                playVideoEntry(shuffled.first(), node = null, overridePlaylist = shuffled)
+                finish()
+            }
+        }
     }
 
     private fun chooseUsbFolder() {
@@ -895,19 +928,28 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadDocumentDirectory(uri: Uri, resetStack: Boolean) {
-        val treeRoot = DocumentDirectoryTreeScanner.scan(this, uri)
-        if (treeRoot == null) {
-            Toast.makeText(this, "Thư mục USB không hợp lệ", Toast.LENGTH_SHORT).show()
-            return
+    private fun loadDocumentDirectory(uri: Uri, resetStack: Boolean, forceRefresh: Boolean = false) {
+        val swipeRefresh = findViewById<androidx.swiperefreshlayout.widget.SwipeRefreshLayout>(R.id.swipeRefreshLayout)
+        swipeRefresh.isRefreshing = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            val treeRoot = DocumentDirectoryTreeScanner.scan(this@DirectoryBrowserActivity, uri, forceRefresh)
+            withContext(Dispatchers.Main) {
+                if (treeRoot == null) {
+                    Toast.makeText(this@DirectoryBrowserActivity, "Thư mục USB không hợp lệ", Toast.LENGTH_SHORT).show()
+                } else {
+                    isShowingMediaFiles = false
+                    isShowingDocumentTree = true
+                    currentTreeRoot = treeRoot
+                    currentTreeIndex = indexDirectoryTree(treeRoot)
+                    if (resetStack || currentTreePathKeys.isEmpty()) {
+                        currentTreePathKeys.clear()
+                        currentTreePathKeys.add(treeRoot.key)
+                    }
+                    renderCurrentTreeNode()
+                }
+                swipeRefresh.isRefreshing = false
+            }
         }
-        isShowingMediaFiles = false
-        isShowingDocumentTree = true
-        currentTreeRoot = treeRoot
-        currentTreeIndex = indexDirectoryTree(treeRoot)
-        currentTreePathKeys.clear()
-        currentTreePathKeys.add(treeRoot.key)
-        renderCurrentTreeNode()
     }
 
     private fun updateItemCount(items: List<FileItem>) {

@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [1.9.0] - 2026-08-02
+
+### Removed
+- Tính năng dịch phụ đề tự động (ML Kit Translate + Language ID). Lý do: chiếm ~60MB trong 74MB dung lượng app cho một tính năng ngách. Dữ liệu cài đặt phụ đề cũ của người dùng KHÔNG bị ảnh hưởng (Gson bỏ qua field `translationEnabled` không còn tồn tại).
+
+### Changed
+- Dung lượng AAB release giảm 21.05MB → 6.16MB; APK debug 79.8MB → 11.4MB.
+
+### Fixed
+- Cải thiện hiệu năng: `setMediaItem(item, position)` trước `prepare()` (bỏ buffer 2 lần khi xem tiếp), chỉ dựng cache datasource cho URI mạng, quét thư mục sang background + cache, guard teardown trong `onDestroy`, `clearHistory()` xoá hết key rác.
+
+### Security
+- Đã chuyển sang keystore release riêng và bật R8 minify cho bản release.
+
 ## [1.8.2] - 2026-06-30
 
 ### Fixed

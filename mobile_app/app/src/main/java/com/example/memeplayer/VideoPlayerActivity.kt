@@ -66,7 +66,6 @@ import com.example.memeplayer.core_lib.streaming.StreamCacheFactory
 import com.example.memeplayer.core_lib.streaming.StreamHistoryService
 import com.example.memeplayer.core_lib.streaming.StreamUrlValidator
 import com.example.memeplayer.core_lib.subtitle.StrokeSubtitleTextView
-import com.example.memeplayer.core_lib.subtitle.SubtitleTranslationController
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +74,7 @@ import kotlinx.coroutines.withContext
 import android.util.Log
 
 class VideoPlayerActivity : AppCompatActivity() {
+    private var playbackErrorRetryCount = 0
     private var playbackStartTimeMs: Long = 0L
     private var player: ExoPlayer? = null
     private lateinit var playerView: PlayerView
@@ -103,10 +103,6 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var subtitleStrokeColor: Int = android.graphics.Color.BLACK
     private var subtitleStrokeWidth: Float = 0f
     private var subtitleDelayMs: Long = 0L
-    private var subtitleTranslationEnabled: Boolean = false
-    private var subtitleTranslationLanguageTag: String = SubtitleTranslationController.DEFAULT_TARGET_LANGUAGE
-    private var subtitleTranslationStatusMessage: String =
-        "Translation shows the original subtitle until the first model is ready."
     
     // Video zoom properties
     private var videoScaleFactor: Float = 1.0f
@@ -124,7 +120,6 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var playlistAutoplayEnabled: Boolean = true
     private lateinit var playerQueueAdapter: PlayerQueueAdapter
     private lateinit var playbackSpeedController: PlaybackSpeedBottomSheetController
-    private lateinit var subtitleTranslationController: SubtitleTranslationController
     private lateinit var screenLockOverlay: View
     private lateinit var screenLockButton: ImageButton
     private lateinit var screenLockHint: TextView
@@ -160,6 +155,7 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        playbackStartTimeMs = System.currentTimeMillis()
         setContentView(R.layout.activity_video_player)
         supportActionBar?.hide()
         window.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN)
@@ -262,12 +258,6 @@ class VideoPlayerActivity : AppCompatActivity() {
         defaultSubtitlePrefsService = DefaultSubtitlePreferencesService(this)
         playbackModePreferences = PlaybackModePreferences(this)
         audioOnlyModeEnabled = playbackModePreferences.isAudioOnlyEnabled()
-        subtitleTranslationController = SubtitleTranslationController(this) { status ->
-            subtitleTranslationStatusMessage = status
-            if (status == "Translation ready" && subtitleTranslationEnabled) {
-                currentSubtitleIndex = -1
-            }
-        }
         playlistAutoplayEnabled = loadPlaylistAutoplayPreference()
         currentVideoUri = data
         currentVideoName = data.lastPathSegment?.substringAfterLast('/') ?: "Video"
@@ -281,9 +271,6 @@ class VideoPlayerActivity : AppCompatActivity() {
             currentVideoName = data.lastPathSegment?.substringAfterLast('/') ?: getString(R.string.stream_label_default)
             streamHistoryService.save(data.toString(), currentVideoName)
         }
-        // Load saved subtitle settings for this video
-        loadSavedSubtitleSettings()
-        
         // Display video title - will sync with controls visibility
         val videoTitle = findViewById<TextView>(R.id.video_title)
         val displayName = currentVideoName.substringBeforeLast('.').replace('_', ' ')
@@ -295,8 +282,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             true
         }
 
-        playbackStartTimeMs = System.currentTimeMillis()
         initializePlayer(data)
+
+        // Load saved subtitle settings for this video
+        loadSavedSubtitleSettings()
 
         lifecycleScope.launch(Dispatchers.IO) {
             val session = PlayerPlaylistResolver(this@VideoPlayerActivity).resolve(intent, data, playlistAutoplayEnabled)
@@ -596,28 +585,6 @@ class VideoPlayerActivity : AppCompatActivity() {
                 if (sourceText.isEmpty()) {
                     subtitleText.text = ""
                     subtitleText.visibility = View.GONE
-                } else if (subtitleTranslationEnabled) {
-                    val cachedText = subtitleTranslationController.getCachedTranslation(
-                        subtitleTranslationLanguageTag,
-                        sourceText
-                    )
-                    subtitleText.text = cachedText ?: sourceText
-                    subtitleText.visibility = View.VISIBLE
-                    subtitleTranslationController.requestTranslation(
-                        text = sourceText,
-                        targetLanguageTag = subtitleTranslationLanguageTag
-                    ) { translatedText ->
-                        if (currentSubtitleIndex == idx && subtitlesEnabled && subtitleTranslationEnabled) {
-                            runOnUiThread {
-                                subtitleText.text = translatedText
-                                subtitleText.visibility = if (translatedText.isEmpty()) View.GONE else View.VISIBLE
-                            }
-                        }
-                    }
-                    subtitleTranslationController.prefetch(
-                        texts = listOfNotNull(subtitleMap.getOrNull(idx + 1)?.third),
-                        targetLanguageTag = subtitleTranslationLanguageTag
-                    )
                 } else {
                     subtitleText.text = sourceText
                     subtitleText.visibility = View.VISIBLE
@@ -995,26 +962,28 @@ class VideoPlayerActivity : AppCompatActivity() {
     
     private fun initializePlayer(videoUri: Uri) {
         playerView = findViewById<PlayerView>(R.id.player_view)
-        val mediaSourceFactory = DefaultMediaSourceFactory(
-            StreamCacheFactory.createCachingDataSourceFactory(this)
-        )
-        player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .build()
+        val builder = ExoPlayer.Builder(this)
+        if (StreamUrlValidator.isNetworkUri(videoUri)) {
+            builder.setMediaSourceFactory(
+                DefaultMediaSourceFactory(StreamCacheFactory.createCachingDataSourceFactory(this))
+            )
+        }
+        player = builder.build()
             .also { exoPlayer ->
             playerView.player = exoPlayer
             playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-            val item = MediaItem.fromUri(videoUri)
-            exoPlayer.setMediaItem(item)
-            exoPlayer.prepare()
-            exoPlayer.playbackParameters = PlaybackParameters(speed, 1.0f)
-            
-            // Restore playback position from history
             val savedPosition = pendingRestorePositionMs ?: historyService.getPlaybackPosition(videoUri)
-            if (savedPosition > 0) {
-                exoPlayer.seekTo(savedPosition)
-            }
             pendingRestorePositionMs = null
+            val item = MediaItem.fromUri(videoUri)
+            
+            if (savedPosition > 0) {
+                exoPlayer.setMediaItem(item, savedPosition)
+            } else {
+                exoPlayer.setMediaItem(item)
+            }
+            
+            exoPlayer.playbackParameters = PlaybackParameters(speed, 1.0f)
+            exoPlayer.prepare()
             
             exoPlayer.playWhenReady = shouldResumePlaybackOnSwitch
             if (shouldResumePlaybackOnSwitch) {
@@ -1025,8 +994,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             // Add listener for video completion and play state changes
             exoPlayer.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_BUFFERING && StreamUrlValidator.isNetworkUri(videoUri)) {
-                        Toast.makeText(this@VideoPlayerActivity, getString(R.string.stream_status_buffering), Toast.LENGTH_SHORT).show()
+                    if (playbackState == Player.STATE_READY) {
+                        Log.d("PlayerFormat", "video=${exoPlayer.videoFormat?.sampleMimeType} audio=${exoPlayer.audioFormat?.sampleMimeType}")
+                        playbackErrorRetryCount = 0
+                        bindPreviewIfNeeded()
                     }
                     if (playbackState == Player.STATE_ENDED) {
                         showVideoEndDialog()
@@ -1044,20 +1015,19 @@ class VideoPlayerActivity : AppCompatActivity() {
 
                 override fun onRenderedFirstFrame() {
                     Log.d("Performance", "Time to first frame: ${System.currentTimeMillis() - playbackStartTimeMs} ms")
-                    val currentUri = currentVideoUri
-                    if (currentUri != null && timelinePreviewController == null) {
-                        bindTimelinePreviewController(currentUri)
-                    }
+                    bindPreviewIfNeeded()
                 }
 
-                private var retryCount = 0
                 override fun onPlayerError(error: PlaybackException) {
+                    Log.e("PlayerError", "code=${error.errorCodeName}(${error.errorCode}) uri=$videoUri cause=${error.cause}", error)
                     val cause = error.cause
-                    if (cause is HttpDataSource.HttpDataSourceException && retryCount < 2) {
-                        retryCount++
+                    val retryable = cause is HttpDataSource.HttpDataSourceException && 
+                        cause !is HttpDataSource.InvalidResponseCodeException
+                    if (retryable && playbackErrorRetryCount < 2) {
+                        playbackErrorRetryCount++
                         uiHandler.postDelayed({
                             exoPlayer.prepare()
-                        }, 1000L * retryCount)
+                        }, 1000L * playbackErrorRetryCount)
                         return
                     }
                     
@@ -1094,7 +1064,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         // Restore player state if it was released
         if (player == null && currentVideoUri != null) {
             initializePlayer(currentVideoUri!!)
-            bindTimelinePreviewController(currentVideoUri!!)
+            bindPreviewIfNeeded()
         }
         player?.let(::applyAudioOnlyMode)
         
@@ -1123,13 +1093,26 @@ class VideoPlayerActivity : AppCompatActivity() {
     
     override fun onDestroy() {
         super.onDestroy()
-        saveCurrentSubtitleSettings()
-        unregisterReceiver(pipReceiver)
+        // onCreate has several early `return` paths (GIF, shared link, invalid stream URL) that
+        // finish the Activity before these are initialized, so every teardown here must be guarded.
+        if (::subtitlePrefsService.isInitialized) {
+            saveCurrentSubtitleSettings()
+        }
+        try {
+            unregisterReceiver(pipReceiver)
+        } catch (_: IllegalArgumentException) {
+        }
         player?.release()
         player = null
-        subtitleTranslationController.close()
         timelinePreviewController?.release()
         timelinePreviewController = null
+    }
+
+    private fun bindPreviewIfNeeded() {
+        val currentUri = currentVideoUri
+        if (currentUri != null && timelinePreviewController == null) {
+            bindTimelinePreviewController(currentUri)
+        }
     }
 
     private fun showGif(uri: Uri) {
@@ -1744,9 +1727,6 @@ class VideoPlayerActivity : AppCompatActivity() {
         val btnDelayMinus = dialogView.findViewById<Button>(R.id.btn_delay_minus)
         val btnDelayPlus = dialogView.findViewById<Button>(R.id.btn_delay_plus)
         val txtDelayValue = dialogView.findViewById<TextView>(R.id.txt_delay_value)
-        val switchTranslationEnabled = dialogView.findViewById<SwitchMaterial>(R.id.switch_translation_enabled)
-        val spinnerTranslationLanguage = dialogView.findViewById<Spinner>(R.id.spinner_translation_language)
-        val txtTranslationStatus = dialogView.findViewById<TextView>(R.id.txt_translation_status)
         
         // Color buttons
         val btnColorWhite = dialogView.findViewById<View>(R.id.btn_color_white)
@@ -1777,8 +1757,6 @@ class VideoPlayerActivity : AppCompatActivity() {
         var previewStrokeColor = subtitleStrokeColor
         var previewStrokeWidth = subtitleStrokeWidth
         var previewDelayMs = subtitleDelayMs
-        var previewTranslationEnabled = subtitleTranslationEnabled
-        var previewTranslationLanguageTag = subtitleTranslationLanguageTag
         
         fun updatePreview() {
             applySubtitleStyleToView(
@@ -1824,11 +1802,6 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
 
             txtDelayValue.text = formatSubtitleDelay(previewDelayMs)
-            txtTranslationStatus.text = formatTranslationStatus(
-                enabled = previewTranslationEnabled,
-                languageTag = previewTranslationLanguageTag,
-                status = subtitleTranslationStatusMessage
-            )
         }
         
         seekTextSize.progress = (subtitleTextSize - 10f).toInt()
@@ -1850,17 +1823,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             else -> 0
         }
         spinnerFontFamily.setSelection(initialFontIndex)
-
-        val translationOptions = SubtitleTranslationController.SUPPORTED_LANGUAGES
-        val translationLabels = translationOptions.map { it.label }
-        val translationAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, translationLabels)
-        translationAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        spinnerTranslationLanguage.adapter = translationAdapter
-        switchTranslationEnabled.isChecked = subtitleTranslationEnabled
-        val initialTranslationIndex = translationOptions.indexOfFirst {
-            it.languageTag == subtitleTranslationLanguageTag
-        }.takeIf { it >= 0 } ?: 0
-        spinnerTranslationLanguage.setSelection(initialTranslationIndex)
+        spinnerFontFamily.setSelection(initialFontIndex)
         
         updatePreview()
         
@@ -1907,20 +1870,6 @@ class VideoPlayerActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
-        spinnerTranslationLanguage.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                previewTranslationLanguageTag = translationOptions[position].languageTag
-                updatePreview()
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-
-        switchTranslationEnabled.setOnCheckedChangeListener { _, isChecked ->
-            previewTranslationEnabled = isChecked
-            updatePreview()
-        }
-        
         btnColorWhite.setOnClickListener { previewTextColor = android.graphics.Color.WHITE; updatePreview() }
         btnColorYellow.setOnClickListener { previewTextColor = android.graphics.Color.parseColor("#ffe16d"); updatePreview() }
         btnColorRed.setOnClickListener { previewTextColor = android.graphics.Color.parseColor("#ffb4ab"); updatePreview() }
@@ -1976,14 +1925,6 @@ class VideoPlayerActivity : AppCompatActivity() {
             subtitleStrokeColor = previewStrokeColor
             subtitleStrokeWidth = previewStrokeWidth
             subtitleDelayMs = previewDelayMs
-            val shouldResetTranslationCache = subtitleTranslationEnabled != previewTranslationEnabled ||
-                subtitleTranslationLanguageTag != previewTranslationLanguageTag
-            subtitleTranslationEnabled = previewTranslationEnabled
-            subtitleTranslationLanguageTag = previewTranslationLanguageTag
-            subtitleTranslationStatusMessage = "Translation shows the original subtitle until the first model is ready."
-            if (shouldResetTranslationCache) {
-                subtitleTranslationController.clearSessionCache()
-            }
             currentSubtitleIndex = -1
             
             updateSubtitleStyle()
@@ -1997,11 +1938,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                         textColor = subtitleTextColor,
                         backgroundColor = subtitleBackgroundColor,
                         backgroundOpacity = subtitleBackgroundOpacity,
-                        fontFamily = normalizeFontFamily(subtitleFontFamily),
                         strokeColor = subtitleStrokeColor,
-                        strokeWidth = subtitleStrokeWidth,
-                        translationEnabled = subtitleTranslationEnabled,
-                        translationLanguageTag = subtitleTranslationLanguageTag
+                        strokeWidth = subtitleStrokeWidth
                     )
                 )
             }
@@ -2067,22 +2005,6 @@ class VideoPlayerActivity : AppCompatActivity() {
             delayMs < 0 -> "${delayMs}ms"
             else -> "0ms"
         }
-    }
-
-    private fun formatTranslationStatus(enabled: Boolean, languageTag: String, status: String): String {
-        val languageLabel = subtitleTranslationLanguageLabel(languageTag)
-        return if (enabled) {
-            "Target: $languageLabel\n$status"
-        } else {
-            "Translation is off. The player shows the original subtitle."
-        }
-    }
-
-    private fun subtitleTranslationLanguageLabel(languageTag: String): String {
-        return SubtitleTranslationController.SUPPORTED_LANGUAGES
-            .firstOrNull { it.languageTag == languageTag }
-            ?.label
-            ?: languageTag
     }
     
     private fun updateSubtitlePosition(controlsVisible: Boolean) {
@@ -2205,8 +2127,6 @@ class VideoPlayerActivity : AppCompatActivity() {
                 subtitleStrokeColor = settings.strokeColor
                 subtitleStrokeWidth = settings.strokeWidth
                 subtitleDelayMs = settings.subtitleDelayMs
-                subtitleTranslationEnabled = settings.translationEnabled
-                subtitleTranslationLanguageTag = settings.translationLanguageTag
                 subtitlesEnabled = settings.isEnabled
                 settings.subtitlePath?.let { path ->
                     try {
@@ -2230,8 +2150,6 @@ class VideoPlayerActivity : AppCompatActivity() {
                     subtitleStrokeColor = defaultSettings.strokeColor
                     subtitleStrokeWidth = defaultSettings.strokeWidth
                     subtitleDelayMs = 0L
-                    subtitleTranslationEnabled = defaultSettings.translationEnabled
-                    subtitleTranslationLanguageTag = defaultSettings.translationLanguageTag
                     subtitlesEnabled = true
                     updateSubtitleStyle()
                 }
@@ -2257,9 +2175,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 isEnabled = subtitlesEnabled,
                 strokeColor = subtitleStrokeColor,
                 strokeWidth = subtitleStrokeWidth,
-                subtitleDelayMs = subtitleDelayMs,
-                translationEnabled = subtitleTranslationEnabled,
-                translationLanguageTag = subtitleTranslationLanguageTag
+                subtitleDelayMs = subtitleDelayMs
             )
             subtitlePrefsService.saveSubtitleSettings(uri, settings)
         }

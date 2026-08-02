@@ -24,8 +24,10 @@ class PlaybackHistoryService(private val context: Context) {
     }
     
     fun savePlaybackPosition(uri: Uri, fileName: String, position: Long, duration: Long) {
-        val history = getHistory().toMutableList()
         val uriString = uri.toString()
+        prefs.edit().putLong("position_$uriString", position).apply()
+        
+        val history = getHistory().toMutableList()
         
         // Remove existing entry if present
         history.removeAll { it.uri == uriString }
@@ -49,6 +51,8 @@ class PlaybackHistoryService(private val context: Context) {
     
     fun getPlaybackPosition(uri: Uri): Long {
         val uriString = uri.toString()
+        val fastPosition = prefs.getLong("position_$uriString", -1L)
+        if (fastPosition != -1L) return fastPosition
         return getHistory().find { it.uri == uriString }?.position ?: 0L
     }
     
@@ -68,6 +72,13 @@ class PlaybackHistoryService(private val context: Context) {
     }
     
     fun clearHistory() {
-        prefs.edit().remove(HISTORY_KEY).apply()
+        val editor = prefs.edit()
+        editor.remove(HISTORY_KEY)
+        for (key in prefs.all.keys) {
+            if (key.startsWith("position_")) {
+                editor.remove(key)
+            }
+        }
+        editor.apply()
     }
 }

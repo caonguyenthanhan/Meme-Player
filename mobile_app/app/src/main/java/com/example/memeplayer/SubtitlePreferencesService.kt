@@ -16,9 +16,7 @@ data class SubtitleSettings(
     val isEnabled: Boolean = false,
     val strokeColor: Int = 0xFF000000.toInt(),
     val strokeWidth: Float = 0f,
-    val subtitleDelayMs: Long = 0L,
-    val translationEnabled: Boolean = false,
-    val translationLanguageTag: String = "en"
+    val subtitleDelayMs: Long = 0L
 )
 
 class SubtitlePreferencesService(private val context: Context) {

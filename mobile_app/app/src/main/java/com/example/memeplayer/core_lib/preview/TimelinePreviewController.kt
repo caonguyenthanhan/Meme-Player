@@ -26,6 +26,11 @@ data class PreviewBitmapResult(
 class TimelinePreviewController(
     context: Context
 ) {
+    companion object {
+        private val sceneSamplesCache = java.util.concurrent.ConcurrentHashMap<String, List<PreviewSceneSample>>()
+        private val waveformCache = java.util.concurrent.ConcurrentHashMap<String, List<Float>>()
+    }
+    
     private val appContext = context.applicationContext
     private val config = PreviewConfigLoader(appContext).load()
     private val frameCache = PreviewFrameCache<String, Bitmap>(config.previewCacheEntries)
@@ -59,28 +64,44 @@ class TimelinePreviewController(
     private var previewRetriever: MediaMetadataRetriever? = null
     private var waveformListener: ((List<Float>) -> Unit)? = null
 
+    private fun getCacheKey(uri: Uri): String {
+        return uri.toString()
+    }
+
     fun attachMedia(
         mediaUri: Uri,
         initialDurationMs: Long = 0L,
         explicitStoryboardUri: Uri? = null,
         onWaveformReady: ((List<Float>) -> Unit)? = null
     ) {
+        val cacheKey = getCacheKey(mediaUri)
+        val cachedSceneSamples = sceneSamplesCache[cacheKey]
+        val cachedWaveform = waveformCache[cacheKey]
+
         currentMediaUri = mediaUri
         storyboardUri = explicitStoryboardUri
         durationMs = initialDurationMs.coerceAtLeast(0L)
         waveformListener = onWaveformReady
         storyboardCues = emptyList()
-        sceneSamples = emptyList()
+        sceneSamples = cachedSceneSamples ?: emptyList()
         frameCache.clear()
         storyboardSheetCache.clear()
         releasePreviewRetriever()
-        onWaveformReady?.invoke(List(config.waveformBarCount) { 0f })
+        
+        if (cachedWaveform != null) {
+            onWaveformReady?.invoke(cachedWaveform)
+        } else {
+            onWaveformReady?.invoke(List(config.waveformBarCount) { 0f })
+        }
 
         loadStoryboardAsync()
-        if (onWaveformReady != null) {
-            extractWaveformAsync()
+        
+        if (onWaveformReady != null && cachedWaveform == null) {
+            extractWaveformAsync(cacheKey)
         }
-        buildSmartPreviewIndexAsync()
+        if (cachedSceneSamples == null) {
+            buildSmartPreviewIndexAsync(cacheKey)
+        }
     }
 
     fun updateDuration(newDurationMs: Long) {
@@ -142,7 +163,7 @@ class TimelinePreviewController(
         }
     }
 
-    private fun extractWaveformAsync() {
+    private fun extractWaveformAsync(cacheKey: String) {
         val mediaUri = currentMediaUri ?: return
         analysisExecutor.execute {
             if (released) return@execute
@@ -150,9 +171,11 @@ class TimelinePreviewController(
             val result = runCatching { extractWaveform(mediaUri) }.getOrNull()
                 ?: List(config.waveformBarCount) { 0f }
 
-            if (!released) {
+            waveformCache[cacheKey] = result
+
+            if (!released && currentMediaUri == mediaUri) {
                 mainHandler.post {
-                    if (!released) {
+                    if (!released && currentMediaUri == mediaUri) {
                         waveformListener?.invoke(result)
                     }
                 }
@@ -160,11 +183,15 @@ class TimelinePreviewController(
         }
     }
 
-    private fun buildSmartPreviewIndexAsync() {
+    private fun buildSmartPreviewIndexAsync(cacheKey: String) {
         val mediaUri = currentMediaUri ?: return
         analysisExecutor.execute {
             if (released) return@execute
-            sceneSamples = buildSceneSamples(mediaUri)
+            val result = buildSceneSamples(mediaUri)
+            sceneSamplesCache[cacheKey] = result
+            if (!released && currentMediaUri == mediaUri) {
+                sceneSamples = result
+            }
         }
     }
 

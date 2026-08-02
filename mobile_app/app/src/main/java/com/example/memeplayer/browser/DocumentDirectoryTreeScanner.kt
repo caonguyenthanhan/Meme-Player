@@ -5,18 +5,30 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import java.util.LinkedHashMap
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 object DocumentDirectoryTreeScanner {
     private val videoExtensions = setOf("mp4", "avi", "mkv", "mov", "wmv", "flv", "webm", "m4v", "3gp")
+    private val cache = ConcurrentHashMap<String, DirectoryTreeNode>()
 
-    fun scan(context: Context, rootUri: Uri): DirectoryTreeNode? {
+    fun invalidateAll() {
+        cache.clear()
+    }
+
+    fun scan(context: Context, rootUri: Uri, forceRefresh: Boolean = false): DirectoryTreeNode? {
+        val cacheKey = rootUri.toString()
+        if (forceRefresh) {
+            cache.remove(cacheKey)
+        } else {
+            cache[cacheKey]?.let { return it }
+        }
         val rootDirectory = DocumentFile.fromTreeUri(context, rootUri) ?: return null
         if (!rootDirectory.isDirectory) return null
         return buildNode(
             currentDirectory = rootDirectory,
             relativePath = "",
             visitedDirectories = mutableSetOf()
-        )
+        )?.also { cache[cacheKey] = it }
     }
 
     private fun buildNode(

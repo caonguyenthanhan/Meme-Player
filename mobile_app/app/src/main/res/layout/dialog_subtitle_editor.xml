@@ -503,58 +503,6 @@
 
             </LinearLayout>
 
-            <!-- Real-time Translation -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:paddingVertical="12dp">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Real-time Translation"
-                    android:textSize="14sp"
-                    android:textStyle="bold"
-                    android:textColor="@color/on_surface" />
-
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switch_translation_enabled"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    app:thumbTint="@color/primary"
-                    app:trackTint="@color/primary_container" />
-
-            </LinearLayout>
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Target Language"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                android:textColor="@color/on_surface"
-                android:layout_marginBottom="10dp" />
-
-            <Spinner
-                android:id="@+id/spinner_translation_language"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:layout_marginBottom="8dp"
-                android:background="@drawable/bg_glass_rounded"
-                android:paddingHorizontal="12dp"
-                android:popupBackground="@color/surface_container_high" />
-
-            <TextView
-                android:id="@+id/txt_translation_status"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                android:text="Translation shows the original subtitle until the first model is ready."
-                android:textColor="@color/on_surface_variant"
-                android:textSize="12sp" />
 
             <!-- Save as default toggle -->
             <LinearLayout
