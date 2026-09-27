@@ -1,9 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/media_file.dart';
+import '../utils/file_helper.dart' as file_helper;
 import '../models/app_settings.dart';
 import '../services/file_service.dart';
 import '../services/window_service.dart';
@@ -106,7 +107,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openFile() async {
-    FilePickerResult? result = await FilePicker.platform.pickFiles(
+    FilePickerResult? result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: [
         'mp4',
@@ -126,44 +127,64 @@ class _HomeScreenState extends State<HomeScreen> {
         'wma',
         'gif'
       ],
+      withData: kIsWeb,
     );
 
-    if (result != null && result.files.single.path != null) {
-      final filePath = result.files.single.path!;
-      final mediaFile = await _fileService._createMediaFileWithSubtitle(filePath);
+    if (result != null) {
+      final platformFile = result.files.single;
+      final fileUrl = file_helper.createBlobUrl(platformFile);
       
-      // Add to recent files
-      await _fileService.addToRecentFiles(mediaFile);
-      
-      // Refresh recent files list
-      await _loadRecentFiles();
-      
-      // Navigate to player screen
-      if (!mounted) return;
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => PlayerScreen(
-            mediaFile: mediaFile,
-            playlist: null,
-            initialIndex: 0,
+      if (fileUrl.isNotEmpty) {
+        final ext = platformFile.extension ?? '';
+        final mediaFile = MediaFile(
+          path: fileUrl,
+          name: platformFile.name.substring(0, platformFile.name.lastIndexOf('.') != -1 ? platformFile.name.lastIndexOf('.') : platformFile.name.length),
+          extension: ext,
+          lastModified: DateTime.now(),
+          isVideo: MediaFile.isSupportedVideoFormat(ext),
+        );
+        
+        // Add to recent files
+        await _fileService.addToRecentFiles(mediaFile);
+        
+        // Refresh recent files list
+        await _loadRecentFiles();
+        
+        // Navigate to player screen
+        if (!mounted) return;
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => PlayerScreen(
+              mediaFile: mediaFile,
+              playlist: null,
+              initialIndex: 0,
+            ),
           ),
-        ),
-      );
+        );
+      }
     }
   }
 
   Future<void> _openFolder() async {
-    String? selectedDirectory = await FilePicker.platform.getDirectoryPath();
-
-    if (selectedDirectory != null) {
-      setState(() {
-        _isLoading = true;
-      });
+    if (kIsWeb) {
+      final List<PlatformFile>? pickedFiles = await file_helper.pickDirectoryFiles();
       
-      try {
-        // Quét thư mục để tìm các tệp media
-        final mediaFiles = await _fileService.getMediaFilesFromDirectory(selectedDirectory);
+      if (pickedFiles != null && pickedFiles.isNotEmpty) {
+        final mediaFiles = <MediaFile>[];
+        for (final platformFile in pickedFiles) {
+          final ext = platformFile.name.substring(platformFile.name.lastIndexOf('.') != -1 ? platformFile.name.lastIndexOf('.') + 1 : 0).toLowerCase();
+          
+          if (MediaFile.isSupportedVideoFormat(ext) || MediaFile.isSupportedAudioFormat(ext)) {
+            mediaFiles.add(MediaFile(
+              path: platformFile.path!,
+              name: platformFile.name.substring(0, platformFile.name.lastIndexOf('.') != -1 ? platformFile.name.lastIndexOf('.') : platformFile.name.length),
+              extension: ext,
+              lastModified: DateTime.now(),
+              isVideo: MediaFile.isSupportedVideoFormat(ext),
+            ));
+          }
+        }
         
         if (mediaFiles.isEmpty) {
           if (!mounted) return;
@@ -173,66 +194,76 @@ class _HomeScreenState extends State<HomeScreen> {
           return;
         }
         
+        // Phát ngẫu nhiên (Shuffle) tất cả các tệp
+        mediaFiles.shuffle();
+        
+        // Thêm tệp đầu tiên vào danh sách tệp gần đây
+        await _fileService.addToRecentFiles(mediaFiles.first);
+        await _loadRecentFiles();
+        
         if (!mounted) return;
-        // Hiển thị dialog để chọn tệp
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('Tìm thấy ${mediaFiles.length} tệp media'),
-            content: SizedBox(
-              width: double.maxFinite,
-              height: 300,
-              child: ListView.builder(
-                itemCount: mediaFiles.length,
-                itemBuilder: (context, index) {
-                  final file = mediaFiles[index];
-                  return ListTile(
-                    leading: Icon(
-                      file.isVideo ? Icons.video_file : Icons.audio_file,
-                    ),
-                    title: Text(file.name),
-                    subtitle: Text(file.extension.toUpperCase()),
-                    onTap: () async {
-                      // Thêm vào danh sách gần đây
-                      await _fileService.addToRecentFiles(file);
-                      await _loadRecentFiles();
-                      
-                      if (!mounted) return;
-                      Navigator.pop(context); // Đóng dialog
-                      
-                      // Mở tệp
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => PlayerScreen(
-                            mediaFile: file,
-                            playlist: mediaFiles,
-                            initialIndex: index,
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => PlayerScreen(
+              mediaFile: mediaFiles.first,
+              playlist: mediaFiles,
+              initialIndex: 0,
             ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Đóng'),
-              ),
-            ],
           ),
         );
-      } catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Lỗi khi quét thư mục: $e')),
-        );
-      } finally {
+      }
+    } else {
+      String? selectedDirectory = await FilePicker.getDirectoryPath();
+
+      if (selectedDirectory != null) {
         setState(() {
-          _isLoading = false;
+          _isLoading = true;
         });
+        
+        try {
+          // Quét thư mục để tìm các tệp media
+          final mediaFiles = await _fileService.getMediaFilesFromDirectory(selectedDirectory);
+          
+          setState(() {
+            _isLoading = false;
+          });
+
+          if (mediaFiles.isEmpty) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Không tìm thấy tệp media nào trong thư mục này')),
+            );
+            return;
+          }
+          
+          // Phát ngẫu nhiên (Shuffle) tất cả các tệp
+          mediaFiles.shuffle();
+          
+          // Thêm tệp đầu tiên vào danh sách tệp gần đây
+          await _fileService.addToRecentFiles(mediaFiles.first);
+          await _loadRecentFiles();
+
+          if (!mounted) return;
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => PlayerScreen(
+                mediaFile: mediaFiles.first,
+                playlist: mediaFiles,
+                initialIndex: 0,
+              ),
+            ),
+          );
+        } catch (e) {
+          setState(() {
+            _isLoading = false;
+          });
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Lỗi khi quét thư mục: $e')),
+          );
+        }
       }
     }
   }
@@ -303,7 +334,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _openRecentFile(MediaFile file) async {
     // Kiểm tra xem tệp còn tồn tại không
-    final fileExists = await File(file.path).exists();
+    final fileExists = kIsWeb ? true : await File(file.path).exists();
     if (!fileExists) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

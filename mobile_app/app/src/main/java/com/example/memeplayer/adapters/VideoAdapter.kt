@@ -24,8 +24,19 @@ class VideoAdapter(
     RecyclerView.Adapter<VideoAdapter.VideoViewHolder>() {
 
     fun updateData(newList: List<Video>) {
+        val diffCallback = object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize() = videoList.size
+            override fun getNewListSize() = newList.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return videoList[oldItemPosition].uri == newList[newItemPosition].uri
+            }
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return videoList[oldItemPosition] == newList[newItemPosition]
+            }
+        }
+        val diffResult = androidx.recyclerview.widget.DiffUtil.calculateDiff(diffCallback)
         videoList = newList
-        notifyDataSetChanged()
+        diffResult.dispatchUpdatesTo(this)
     }
 
     class VideoViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {

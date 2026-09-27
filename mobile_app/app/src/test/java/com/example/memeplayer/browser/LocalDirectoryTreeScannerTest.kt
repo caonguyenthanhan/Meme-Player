@@ -85,4 +85,26 @@ class LocalDirectoryTreeScannerTest {
             root.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun invalidateAll_clears_cache_and_picks_up_new_files() {
+        val root = Files.createTempDirectory("deep-scan-invalidate")
+        try {
+            root.resolve("video1.mp4").writeText("video")
+            val tree1 = LocalDirectoryTreeScanner.scan(root.toFile())
+            assertEquals(1, tree1!!.allVideos.size)
+
+            // Add new video without forceRefresh -> cache returns old tree
+            root.resolve("video2.mp4").writeText("video")
+            val cachedTree = LocalDirectoryTreeScanner.scan(root.toFile())
+            assertEquals(1, cachedTree!!.allVideos.size)
+
+            // Invalidate all -> rescans and sees new video
+            LocalDirectoryTreeScanner.invalidateAll()
+            val freshTree = LocalDirectoryTreeScanner.scan(root.toFile())
+            assertEquals(2, freshTree!!.allVideos.size)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
 }

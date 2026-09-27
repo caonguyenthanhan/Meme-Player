@@ -5,7 +5,7 @@ $timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
 Write-Host "=== QUICK BUILD - DEBUG APK ===" -ForegroundColor Cyan
 Write-Host "Timestamp: $timestamp" -ForegroundColor Yellow
 
-$projectRoot = "d:\desktop\Meme Player"
+$projectRoot = $PSScriptRoot
 $mobileAppPath = "$projectRoot\mobile_app"
 
 Set-Location $mobileAppPath

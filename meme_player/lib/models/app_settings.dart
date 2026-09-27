@@ -20,7 +20,7 @@ class AppSettings extends ChangeNotifier {
   String _subtitleFontFamily = 'Arial';
   double _subtitleFontSize = 16.0;
   Color _subtitleColor = Colors.white;
-  Color _subtitleBackgroundColor = Colors.black.withOpacity(0.5);
+  Color _subtitleBackgroundColor = Colors.black.withValues(alpha: 0.5);
 
   // Getters - Giao diện
   bool get darkMode => _darkMode;
@@ -64,9 +64,9 @@ class AppSettings extends ChangeNotifier {
     _showSubtitles = prefs.getBool('showSubtitles') ?? true;
     _subtitleFontFamily = prefs.getString('subtitleFontFamily') ?? 'Arial';
     _subtitleFontSize = prefs.getDouble('subtitleFontSize') ?? 16.0;
-    _subtitleColor = Color(prefs.getInt('subtitleColor') ?? Colors.white.value);
+    _subtitleColor = Color(prefs.getInt('subtitleColor') ?? Colors.white.toARGB32());
     _subtitleBackgroundColor = Color(prefs.getInt('subtitleBackgroundColor') ?? 
-        Colors.black.withOpacity(0.5).value);
+        Colors.black.withValues(alpha: 0.5).toARGB32());
     notifyListeners();
   }
 
@@ -89,8 +89,8 @@ class AppSettings extends ChangeNotifier {
     await prefs.setBool('showSubtitles', _showSubtitles);
     await prefs.setString('subtitleFontFamily', _subtitleFontFamily);
     await prefs.setDouble('subtitleFontSize', _subtitleFontSize);
-    await prefs.setInt('subtitleColor', _subtitleColor.value);
-    await prefs.setInt('subtitleBackgroundColor', _subtitleBackgroundColor.value);
+    await prefs.setInt('subtitleColor', _subtitleColor.toARGB32());
+    await prefs.setInt('subtitleBackgroundColor', _subtitleBackgroundColor.toARGB32());
   }
 
   // Setters - Giao diện

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/media_file.dart';
@@ -10,6 +11,10 @@ class FileService {
 
   // Lấy danh sách các tệp media từ một thư mục
   Future<List<MediaFile>> getMediaFilesFromDirectory(String directoryPath) async {
+    if (kIsWeb) {
+      return [];
+    }
+    
     final directory = Directory(directoryPath);
     if (!directory.existsSync()) {
       return [];
@@ -35,7 +40,8 @@ class FileService {
 
   // Tạo MediaFile với thông tin phụ đề (nếu có)
   Future<MediaFile> _createMediaFileWithSubtitle(String filePath) async {
-    final pathParts = filePath.split('\\');
+    final isWindowsSeparator = filePath.contains('\\');
+    final pathParts = filePath.split(isWindowsSeparator ? '\\' : '/');
     final fileName = pathParts.last;
     final nameParts = fileName.split('.');
     final extension = nameParts.last.toLowerCase();
@@ -47,12 +53,11 @@ class FileService {
     
     // Kiểm tra file phụ đề
     String? subtitlePath;
-    if (isVideo) {
+    if (isVideo && !kIsWeb) {
       subtitlePath = await SubtitleUtils.findSubtitleFile(filePath);
     }
     
-    final file = File(filePath);
-    final lastModified = await file.lastModified();
+    final lastModified = kIsWeb ? DateTime.now() : await File(filePath).lastModified();
     
     return MediaFile(
       path: filePath,
@@ -78,10 +83,15 @@ class FileService {
     
     final List<MediaFile> mediaFiles = [];
     for (final path in filePaths) {
-      final file = File(path);
-      if (file.existsSync()) {
+      if (kIsWeb) {
         final mediaFile = await _createMediaFileWithSubtitle(path);
         mediaFiles.add(mediaFile);
+      } else {
+        final file = File(path);
+        if (file.existsSync()) {
+          final mediaFile = await _createMediaFileWithSubtitle(path);
+          mediaFiles.add(mediaFile);
+        }
       }
     }
     

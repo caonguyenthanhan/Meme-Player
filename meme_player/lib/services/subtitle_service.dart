@@ -1,8 +1,6 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
-import 'package:subtitle/subtitle.dart';
-import '../utils/subtitle_utils.dart';
 import 'package:subtitle/subtitle.dart' as sub;
 
 class SubtitleService {
@@ -12,12 +10,38 @@ class SubtitleService {
   SubtitleService._internal();
 
   // Lưu trữ các phụ đề đã tải
-  final Map<String, List<sub.SubtitleEntry>> _loadedSubtitles = {};
+  final Map<String, List<sub.Subtitle>> _loadedSubtitles = {};
+
+  // Tải phụ đề từ chuỗi text (dùng cho Web)
+  Future<List<sub.Subtitle>?> loadSubtitleFromString(String key, String content) async {
+    if (_loadedSubtitles.containsKey(key)) {
+      return _loadedSubtitles[key];
+    }
+    try {
+      final controller = sub.SubtitleController(
+        provider: sub.SubtitleProvider.fromString(
+          data: content,
+          type: sub.SubtitleType.srt,
+        ),
+      );
+      await controller.initial();
+      _loadedSubtitles[key] = controller.subtitles;
+      return controller.subtitles;
+    } catch (e) {
+      debugPrint('Lỗi khi tải phụ đề từ chuỗi: $e');
+      return null;
+    }
+  }
 
   // Tải phụ đề từ tệp
-  Future<List<sub.SubtitleEntry>?> loadSubtitleFromFile(String subtitlePath) async {
+  Future<List<sub.Subtitle>?> loadSubtitleFromFile(String subtitlePath) async {
     if (_loadedSubtitles.containsKey(subtitlePath)) {
       return _loadedSubtitles[subtitlePath];
+    }
+
+    if (kIsWeb) {
+      debugPrint('Không thể tải tệp trực tiếp từ đường dẫn trên Web: $subtitlePath');
+      return null;
     }
 
     try {
@@ -27,20 +51,12 @@ class SubtitleService {
         return null;
       }
 
-      final content = await subtitleFile.readAsString();
-      final extension = path.extension(subtitlePath).toLowerCase();
-
-      List<sub.SubtitleEntry> subtitles = [];
-      if (extension == '.srt') {
-        // Đã sửa lỗi: 'parseSrtSubtitle' bây giờ yêu cầu một provider
-        subtitles = await sub.SubtitleConverter.convert(content);
-      } else {
-        debugPrint('Định dạng phụ đề không được hỗ trợ: $extension');
-        return null;
-      }
-
-      _loadedSubtitles[subtitlePath] = subtitles;
-      return subtitles;
+      final controller = sub.SubtitleController(
+        provider: sub.SubtitleProvider.fromFile(subtitleFile),
+      );
+      await controller.initial();
+      _loadedSubtitles[subtitlePath] = controller.subtitles;
+      return controller.subtitles;
     } catch (e) {
       debugPrint('Lỗi khi tải phụ đề: $e');
       return null;
@@ -59,8 +75,7 @@ class SubtitleService {
     // Tìm phụ đề phù hợp với vị trí hiện tại
     for (final subtitle in _loadedSubtitles[subtitlePath]!) {
       if (subtitle.start <= adjustedPosition && adjustedPosition <= subtitle.end) {
-        // Đã sửa lỗi: Thuộc tính 'data' đã được đổi tên thành 'text'
-        return subtitle.text;
+        return subtitle.data;
       }
     }
 

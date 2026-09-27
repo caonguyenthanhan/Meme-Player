@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Meme Player Preview Pipeline</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #101313;
+      color: #e8f1ea;
+    }
+    .wrap {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 32px 20px 48px;
+    }
+    h1, h2 {
+      margin: 0 0 12px;
+    }
+    p {
+      color: #b8c8bb;
+      line-height: 1.5;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-top: 24px;
+    }
+    .card {
+      background: rgba(26, 31, 30, 0.9);
+      border: 1px solid #28433a;
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25);
+    }
+    .accent {
+      color: #63ff93;
+      font-weight: bold;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      font-size: 12px;
+    }
+    .flow {
+      margin-top: 28px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+    .pill {
+      background: #153126;
+      border: 1px solid #2d6a4f;
+      border-radius: 999px;
+      padding: 10px 14px;
+      font-size: 14px;
+    }
+    .arrow {
+      color: #63ff93;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Preview Pipeline Overview</h1>
+    <p>
+      The player now resolves timeline preview through a layered pipeline that
+      keeps the UI responsive while adding storyboard support, waveform data,
+      cached thumbnails, and smart scene-aware frame selection.
+    </p>
+
+    <div class="flow">
+      <div class="pill">User scrubs timeline</div>
+      <div class="arrow">→</div>
+      <div class="pill">Controller checks storyboard</div>
+      <div class="arrow">→</div>
+      <div class="pill">Fallback to smart frame selection</div>
+      <div class="arrow">→</div>
+      <div class="pill">Cached frame or background decode</div>
+      <div class="arrow">→</div>
+      <div class="pill">Preview shown with timestamp</div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="accent">Cache</div>
+        <h2>Thumbnail Memory Cache</h2>
+        <p>Stores quantized preview frames and storyboard sheets for fast reuse during rapid scrubbing.</p>
+      </div>
+      <div class="card">
+        <div class="accent">Async</div>
+        <h2>Background Extraction</h2>
+        <p>Moves preview decoding, waveform collection, and scene sampling away from the UI thread.</p>
+      </div>
+      <div class="card">
+        <div class="accent">Metadata</div>
+        <h2>Storyboard WebVTT</h2>
+        <p>Uses external storyboard sidecars when present, including sprite-sheet crops with xywh regions.</p>
+      </div>
+      <div class="card">
+        <div class="accent">Visual</div>
+        <h2>Waveform Timeline</h2>
+        <p>Renders normalized audio/video activity bars to help identify active and quiet segments quickly.</p>
+      </div>
+      <div class="card">
+        <div class="accent">Smart</div>
+        <h2>Scene-Aware Preview</h2>
+        <p>Prefers shot-change candidates near the requested position so preview frames reflect visible content changes.</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

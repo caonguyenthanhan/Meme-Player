@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 /// Định nghĩa một plugin cho Meme Player
-class Plugin {
+class Plugin extends ChangeNotifier {
   /// ID duy nhất của plugin
   final String id;
   
@@ -29,15 +29,6 @@ class Plugin {
   /// Loại plugin (video, audio, subtitle, ui, system)
   final PluginType type;
   
-  /// Hàm xử lý khi plugin được kích hoạt
-  final Function? onActivate;
-  
-  /// Hàm xử lý khi plugin bị vô hiệu hóa
-  final Function? onDeactivate;
-  
-  /// Widget cấu hình cho plugin (nếu có)
-  final Widget Function(BuildContext)? configWidget;
-  
   Plugin({
     required this.id,
     required this.name,
@@ -48,25 +39,27 @@ class Plugin {
     required this.type,
     this.isEnabled = false,
     this.priority = 100,
-    this.onActivate,
-    this.onDeactivate,
-    this.configWidget,
   });
+
+  /// Hàm xử lý khi plugin được kích hoạt
+  Future<void> onActivate() async {}
+  
+  /// Hàm xử lý khi plugin bị vô hiệu hóa
+  Future<void> onDeactivate() async {}
+  
+  /// Widget cấu hình cho plugin (nếu có)
+  Widget? configWidget(BuildContext context) => null;
   
   /// Kích hoạt plugin
   void activate() {
     isEnabled = true;
-    if (onActivate != null) {
-      onActivate!();
-    }
+    onActivate();
   }
   
   /// Vô hiệu hóa plugin
   void deactivate() {
     isEnabled = false;
-    if (onDeactivate != null) {
-      onDeactivate!();
-    }
+    onDeactivate();
   }
   
   /// Chuyển đổi trạng thái kích hoạt của plugin
@@ -89,9 +82,6 @@ class Plugin {
     bool? isEnabled,
     int? priority,
     PluginType? type,
-    Function? onActivate,
-    Function? onDeactivate,
-    Widget Function(BuildContext)? configWidget,
   }) {
     return Plugin(
       id: id ?? this.id,
@@ -103,9 +93,6 @@ class Plugin {
       isEnabled: isEnabled ?? this.isEnabled,
       priority: priority ?? this.priority,
       type: type ?? this.type,
-      onActivate: onActivate ?? this.onActivate,
-      onDeactivate: onDeactivate ?? this.onDeactivate,
-      configWidget: configWidget ?? this.configWidget,
     );
   }
 }

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:video_thumbnail/video_thumbnail.dart';
 
 class ThumbnailService {
@@ -8,6 +9,10 @@ class ThumbnailService {
     String path,
     Duration position,
   ) async {
+    if (kIsWeb) {
+      return null;
+    }
+    
     final seconds = position.inSeconds;
     final fileCache = _cache.putIfAbsent(path, () => <int, Uint8List>{});
     final existing = fileCache[seconds];

@@ -16,9 +16,20 @@ class PlaylistAdapter(
     private val playlistList = mutableListOf<PlaylistSummary>()
 
     fun updateData(items: List<PlaylistSummary>) {
+        val diffCallback = object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize() = playlistList.size
+            override fun getNewListSize() = items.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return playlistList[oldItemPosition].id == items[newItemPosition].id
+            }
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return playlistList[oldItemPosition] == items[newItemPosition]
+            }
+        }
+        val diffResult = androidx.recyclerview.widget.DiffUtil.calculateDiff(diffCallback)
         playlistList.clear()
         playlistList.addAll(items)
-        notifyDataSetChanged()
+        diffResult.dispatchUpdatesTo(this)
     }
 
     class PlaylistViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {

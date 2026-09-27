@@ -10,10 +10,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
 class PlayerPlaylistResolverTest {
 
     private lateinit var context: Context
@@ -107,9 +105,19 @@ class PlayerPlaylistResolverTest {
     }
 
     @Test
+    fun resolve_withMissingExtra_returnsNull() {
+        val intent = Intent()
+        // No extra attached
+        val session = resolver.resolve(intent, Uri.parse("unknown:scheme"), true)
+        
+        assertNull(session)
+    }
+
+    @Test
     fun resolve_withEmptyJsonArray_returnsNull() {
         val intent = Intent()
-        PlayerPlaylistResolver.attachPlaylist(intent, "My Playlist", emptyList())
+        intent.putExtra(PlayerPlaylistResolver.EXTRA_PLAYLIST_JSON, "[]")
+        
         // Since fallback doesn't trigger for these test URIs, it will return null
         val session = resolver.resolve(intent, Uri.parse("unknown:scheme"), true)
         

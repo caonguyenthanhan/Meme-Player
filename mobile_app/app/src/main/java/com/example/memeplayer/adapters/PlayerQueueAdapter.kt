@@ -22,9 +22,26 @@ class PlayerQueueAdapter(
     }
 
     fun updateData(newItems: List<PlayerPlaylistEntry>, newCurrentUriString: String?) {
+        val diffCallback = object : androidx.recyclerview.widget.DiffUtil.Callback() {
+            override fun getOldListSize() = items.size
+            override fun getNewListSize() = newItems.size
+            
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                return items[oldItemPosition].uriString == newItems[newItemPosition].uriString
+            }
+            
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val oldItem = items[oldItemPosition]
+                val newItem = newItems[newItemPosition]
+                val oldIsCurrent = oldItem.uriString == currentUriString
+                val newIsCurrent = newItem.uriString == newCurrentUriString
+                return oldItem == newItem && oldIsCurrent == newIsCurrent
+            }
+        }
+        val diffResult = androidx.recyclerview.widget.DiffUtil.calculateDiff(diffCallback)
         items = newItems
         currentUriString = newCurrentUriString
-        notifyDataSetChanged()
+        diffResult.dispatchUpdatesTo(this)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PlayerQueueViewHolder {

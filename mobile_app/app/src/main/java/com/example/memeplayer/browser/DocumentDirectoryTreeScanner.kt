@@ -41,33 +41,36 @@ object DocumentDirectoryTreeScanner {
 
         val childDirectories = mutableListOf<DirectoryTreeNode>()
         val directVideos = mutableListOf<DirectoryVideoEntry>()
-        val children = currentDirectory.listFiles()
-            .filter { it.isDirectory || isVideoFile(it) }
-            .sortedWith(compareBy<DocumentFile> { !it.isDirectory }.thenBy { (it.name ?: "").lowercase(Locale.ROOT) })
+        val rawChildren = currentDirectory.listFiles()
+        val childDirFiles = mutableListOf<Pair<DocumentFile, String>>()
 
-        for (child in children) {
-            when {
-                child.isDirectory -> {
-                    val childName = child.name ?: "Folder"
-                    val childRelativePath = if (relativePath.isBlank()) {
-                        childName
-                    } else {
-                        "$relativePath/$childName"
-                    }
-                    buildNode(child, childRelativePath, visitedDirectories)?.let(childDirectories::add)
-                }
-                child.isFile && isVideoFile(child) -> {
-                    directVideos.add(
-                        DirectoryVideoEntry(
-                            uniqueId = child.uri.toString(),
-                            name = child.name ?: "Video",
-                            relativeDirectoryPath = relativePath,
-                            uri = child.uri,
-                            sizeBytes = child.length()
-                        )
+        for (child in rawChildren) {
+            val name = child.name ?: continue
+            if (child.isDirectory) {
+                childDirFiles.add(child to name)
+            } else if (child.isFile && isVideoFileName(name)) {
+                directVideos.add(
+                    DirectoryVideoEntry(
+                        uniqueId = child.uri.toString(),
+                        name = name,
+                        relativeDirectoryPath = relativePath,
+                        uri = child.uri,
+                        sizeBytes = child.length()
                     )
-                }
+                )
             }
+        }
+
+        childDirFiles.sortBy { it.second.lowercase(Locale.ROOT) }
+        directVideos.sortBy { it.name.lowercase(Locale.ROOT) }
+
+        for ((childDir, childName) in childDirFiles) {
+            val childRelativePath = if (relativePath.isBlank()) {
+                childName
+            } else {
+                "$relativePath/$childName"
+            }
+            buildNode(childDir, childRelativePath, visitedDirectories)?.let(childDirectories::add)
         }
 
         val aggregatedVideos = LinkedHashMap<String, DirectoryVideoEntry>()
@@ -89,9 +92,9 @@ object DocumentDirectoryTreeScanner {
         )
     }
 
-    private fun isVideoFile(file: DocumentFile): Boolean {
-        val name = file.name?.lowercase(Locale.ROOT) ?: return false
-        val extension = name.substringAfterLast('.', missingDelimiterValue = "")
-        return file.isFile && extension in videoExtensions
+    private fun isVideoFileName(name: String?): Boolean {
+        if (name == null) return false
+        val extension = name.substringAfterLast('.', missingDelimiterValue = "").lowercase(Locale.ROOT)
+        return extension in videoExtensions
     }
 }

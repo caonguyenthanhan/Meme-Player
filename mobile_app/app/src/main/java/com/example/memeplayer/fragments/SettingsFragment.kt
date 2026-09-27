@@ -9,8 +9,15 @@ import android.widget.Switch
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.fragment.app.Fragment
+import com.bumptech.glide.Glide
+import com.example.memeplayer.PlaybackHistoryService
 import com.example.memeplayer.R
+import com.example.memeplayer.browser.DocumentDirectoryTreeScanner
+import com.example.memeplayer.browser.LocalDirectoryTreeScanner
 import com.example.memeplayer.core_lib.playback.PlaybackModePreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class SettingsFragment : Fragment() {
 
@@ -39,7 +46,28 @@ class SettingsFragment : Fragment() {
         playbackModePreferences = PlaybackModePreferences(requireContext())
         
         clearCacheRow.setOnClickListener {
-            Toast.makeText(context, "Đã xóa cache", Toast.LENGTH_SHORT).show()
+            val ctx = requireContext().applicationContext
+            try {
+                // 1. Xóa toàn bộ lịch sử phát và vị trí thời gian của video
+                PlaybackHistoryService(ctx).clearHistory()
+
+                // 2. Xóa cache cây thư mục scanner
+                LocalDirectoryTreeScanner.invalidateAll()
+                DocumentDirectoryTreeScanner.invalidateAll()
+
+                // 3. Xóa cache ảnh Glide (Memory trên UI thread, Disk trên IO thread)
+                Glide.get(ctx).clearMemory()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        Glide.get(ctx).clearDiskCache()
+                    } catch (_: Exception) {
+                    }
+                }
+
+                Toast.makeText(context, "Đã xóa toàn bộ cache và lịch sử xem video", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, "Lỗi khi xóa cache: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
         }
 
         userGuideRow.setOnClickListener {

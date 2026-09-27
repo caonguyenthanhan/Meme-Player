@@ -1,0 +1,11 @@
+*.apk
+*.aab
+*.jks
+*.keystore
+.secrets/
+local.properties
+.code-review-graph/
+.gradle/
+build/
+*.lnk
+meme_player/flutter/

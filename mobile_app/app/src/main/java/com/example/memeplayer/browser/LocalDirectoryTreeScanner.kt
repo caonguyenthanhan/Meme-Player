@@ -13,18 +13,22 @@ object LocalDirectoryTreeScanner {
         cache.clear()
     }
 
+    fun invalidate(directory: File) {
+        cache.remove(safeNormalized(directory).absolutePath)
+    }
+
     fun scan(root: File, forceRefresh: Boolean = false): DirectoryTreeNode? {
         if (!root.exists() || !root.isDirectory || !root.canRead()) return null
-        val canonicalRoot = safeCanonical(root)
-        val cacheKey = canonicalRoot.absolutePath
+        val normalizedRoot = safeNormalized(root)
+        val cacheKey = normalizedRoot.absolutePath
         if (forceRefresh) {
             cache.remove(cacheKey)
         } else {
             cache[cacheKey]?.let { return it }
         }
         return buildNode(
-            scanRoot = canonicalRoot,
-            currentDirectory = canonicalRoot,
+            scanRoot = normalizedRoot,
+            currentDirectory = normalizedRoot,
             visitedDirectories = mutableSetOf()
         )?.also { cache[cacheKey] = it }
     }
@@ -34,35 +38,39 @@ object LocalDirectoryTreeScanner {
         currentDirectory: File,
         visitedDirectories: MutableSet<String>
     ): DirectoryTreeNode? {
-        val canonicalDirectory = safeCanonical(currentDirectory)
-        val directoryKey = canonicalDirectory.absolutePath
+        val normalizedDirectory = safeNormalized(currentDirectory)
+        val directoryKey = normalizedDirectory.absolutePath
         if (!visitedDirectories.add(directoryKey)) return null
 
-        val childDirectories = mutableListOf<DirectoryTreeNode>()
+        val rawChildren = normalizedDirectory.listFiles() ?: emptyArray()
+        val childDirFiles = mutableListOf<File>()
         val directVideos = mutableListOf<DirectoryVideoEntry>()
-        val children = canonicalDirectory.listFiles()
-            ?.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
-            ?: emptyList()
+        val relativeDirectoryPath = relativeDirectoryPath(scanRoot, normalizedDirectory)
 
-        for (child in children) {
-            when {
-                child.isDirectory -> {
-                    buildNode(scanRoot, child, visitedDirectories)?.let(childDirectories::add)
-                }
-                RandomVideoPicker.isVideoFile(child) -> {
-                    val canonicalVideo = safeCanonical(child)
-                    val relativeDirectoryPath = relativeDirectoryPath(scanRoot, canonicalDirectory)
-                    directVideos.add(
-                        DirectoryVideoEntry(
-                            uniqueId = canonicalVideo.absolutePath,
-                            name = canonicalVideo.name,
-                            relativeDirectoryPath = relativeDirectoryPath,
-                            file = canonicalVideo,
-                            sizeBytes = canonicalVideo.length()
-                        )
+        for (child in rawChildren) {
+            if (child.isDirectory) {
+                childDirFiles.add(child)
+            } else if (RandomVideoPicker.isVideoFile(child)) {
+                val normalizedVideo = safeNormalized(child)
+                directVideos.add(
+                    DirectoryVideoEntry(
+                        uniqueId = normalizedVideo.absolutePath,
+                        name = normalizedVideo.name,
+                        relativeDirectoryPath = relativeDirectoryPath,
+                        file = normalizedVideo,
+                        sizeBytes = normalizedVideo.length()
                     )
-                }
+                )
             }
+        }
+
+        // Sort only relevant directories and video files
+        childDirFiles.sortBy { it.name.lowercase(Locale.ROOT) }
+        directVideos.sortBy { it.name.lowercase(Locale.ROOT) }
+
+        val childDirectories = mutableListOf<DirectoryTreeNode>()
+        for (dir in childDirFiles) {
+            buildNode(scanRoot, dir, visitedDirectories)?.let(childDirectories::add)
         }
 
         val aggregatedVideos = LinkedHashMap<String, DirectoryVideoEntry>()
@@ -73,17 +81,17 @@ object LocalDirectoryTreeScanner {
             }
         }
 
-        val relativePath = if (scanRoot.absolutePath == canonicalDirectory.absolutePath) {
+        val relativePath = if (scanRoot.absolutePath == normalizedDirectory.absolutePath) {
             ""
         } else {
-            safeRelativePath(scanRoot, canonicalDirectory)
+            safeRelativePath(scanRoot, normalizedDirectory)
         }
 
         return DirectoryTreeNode(
             key = directoryKey,
-            name = canonicalDirectory.name.ifBlank { canonicalDirectory.absolutePath },
+            name = normalizedDirectory.name.ifBlank { normalizedDirectory.absolutePath },
             relativePath = relativePath,
-            file = canonicalDirectory,
+            file = normalizedDirectory,
             childDirectories = childDirectories,
             directVideos = directVideos,
             allVideos = aggregatedVideos.values.toList()
@@ -106,11 +114,7 @@ object LocalDirectoryTreeScanner {
         }
     }
 
-    private fun safeCanonical(file: File): File {
-        return try {
-            file.canonicalFile
-        } catch (_: Exception) {
-            file.absoluteFile
-        }
+    private fun safeNormalized(file: File): File {
+        return file.absoluteFile.normalize()
     }
 }

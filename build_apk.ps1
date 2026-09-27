@@ -4,7 +4,7 @@
 Write-Host "Building Meme Player APK..." -ForegroundColor Green
 
 # Navigate to mobile app directory
-Set-Location "d:\desktop\Meme Player\mobile_app"
+Set-Location "$PSScriptRoot\mobile_app"
 
 # Clean previous builds
 Write-Host "Cleaning previous builds..." -ForegroundColor Yellow
@@ -16,11 +16,15 @@ Write-Host "Building release APK..." -ForegroundColor Yellow
 
 # Check if APK was built successfully
 $apkPath = "app\build\outputs\apk\release\app-release.apk"
+if (-not (Test-Path $apkPath)) {
+    $apkPath = "app\build\outputs\apk\release\app-release-unsigned.apk"
+}
+
 if (Test-Path $apkPath) {
     Write-Host "APK built successfully!" -ForegroundColor Green
     
     # Copy APK to root directory with custom name
-    $destinationPath = "..\memeplayer.apk"
+    $destinationPath = "$PSScriptRoot\memeplayer.apk"
     Copy-Item $apkPath $destinationPath -Force
     
     Write-Host "APK copied to: $destinationPath" -ForegroundColor Green
@@ -31,14 +35,13 @@ if (Test-Path $apkPath) {
     
     # Check alternative paths
     $altPaths = @(
-        "app\build\outputs\apk\release\app-release-unsigned.apk",
         "app\build\outputs\apk\debug\app-debug.apk"
     )
     
     foreach ($altPath in $altPaths) {
         if (Test-Path $altPath) {
             Write-Host "Found APK at: $altPath" -ForegroundColor Yellow
-            $destinationPath = "..\memeplayer.apk"
+            $destinationPath = "$PSScriptRoot\memeplayer.apk"
             Copy-Item $altPath $destinationPath -Force
             Write-Host "APK copied to: $destinationPath" -ForegroundColor Green
             break
@@ -47,6 +50,6 @@ if (Test-Path $apkPath) {
 }
 
 # Return to original directory
-Set-Location ".."
+Set-Location $PSScriptRoot
 
 Write-Host "Script completed!" -ForegroundColor Cyan

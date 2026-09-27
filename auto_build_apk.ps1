@@ -14,7 +14,7 @@ Write-Host "Timestamp: $timestamp" -ForegroundColor Yellow
 Write-Host ""
 
 # Duong dan thu muc du an
-$projectRoot = "d:\desktop\Meme Player"
+$projectRoot = $PSScriptRoot
 $mobileAppPath = "$projectRoot\mobile_app"
 $outputPath = $projectRoot
 
@@ -70,6 +70,9 @@ try {
 # Tim va copy APK files
 $debugApkPath = "$mobileAppPath\app\build\outputs\apk\debug\app-debug.apk"
 $releaseApkPath = "$mobileAppPath\app\build\outputs\apk\release\app-release.apk"
+if (-not (Test-Path $releaseApkPath)) {
+    $releaseApkPath = "$mobileAppPath\app\build\outputs\apk\release\app-release-unsigned.apk"
+}
 
 # Copy debug APK
 if (Test-Path $debugApkPath) {

@@ -132,7 +132,7 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
           ListTile(
             title: const Text('Màu phụ đề'),
             trailing: DropdownButton<String>(
-              value: settings.subtitleColor,
+              value: _colorToString(settings.subtitleColor),
               items: const [
                 DropdownMenuItem(value: 'white', child: Text('Trắng')),
                 DropdownMenuItem(value: 'yellow', child: Text('Vàng')),
@@ -142,7 +142,7 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
               ],
               onChanged: (value) {
                 if (value != null) {
-                  settings.subtitleColor = value;
+                  settings.subtitleColor = _stringToColor(value);
                 }
               },
             ),
@@ -215,5 +215,25 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen> {
         ],
       ),
     );
+  }
+
+  String _colorToString(Color color) {
+    if (color.value == Colors.white.value) return 'white';
+    if (color.value == Colors.yellow.value) return 'yellow';
+    if (color.value == Colors.green.value) return 'green';
+    if (color.value == Colors.cyan.value) return 'cyan';
+    if (color.value == Colors.pink.value) return 'pink';
+    return 'white';
+  }
+
+  Color _stringToColor(String value) {
+    switch (value) {
+      case 'white': return Colors.white;
+      case 'yellow': return Colors.yellow;
+      case 'green': return Colors.green;
+      case 'cyan': return Colors.cyan;
+      case 'pink': return Colors.pink;
+      default: return Colors.white;
+    }
   }
 }

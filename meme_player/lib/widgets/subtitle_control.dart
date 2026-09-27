@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:file_picker/file_picker.dart';
 import '../models/app_settings.dart';
+import '../utils/file_helper.dart' as file_helper;
 
 class SubtitleControl extends StatelessWidget {
-  const SubtitleControl({super.key});
+  final Function(String name, String content)? onSubtitleSelected;
+
+  const SubtitleControl({super.key, this.onSubtitleSelected});
 
   @override
   Widget build(BuildContext context) {
@@ -20,6 +24,27 @@ class SubtitleControl extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               
+              ListTile(
+                leading: const Icon(Icons.upload_file),
+                title: const Text('Tải tệp phụ đề (.srt)'),
+                onTap: () async {
+                  FilePickerResult? result = await FilePicker.pickFiles(
+                    type: FileType.custom,
+                    allowedExtensions: ['srt'],
+                    withData: true,
+                  );
+                  if (result != null) {
+                    final file = result.files.single;
+                    final content = await file_helper.readSubtitleText(file);
+                    if (onSubtitleSelected != null) {
+                      onSubtitleSelected!(file.name, content);
+                    }
+                    Navigator.of(context).pop();
+                  }
+                },
+              ),
+              const Divider(),
+              
               // Font size
               Row(
                 children: [
@@ -32,7 +57,7 @@ class SubtitleControl extends StatelessWidget {
                       divisions: 24,
                       label: settings.subtitleFontSize.toStringAsFixed(1),
                       onChanged: (value) {
-                        settings.setSubtitleFontSize(value);
+                        settings.subtitleFontSize = value;
                       },
                     ),
                   ),
@@ -69,7 +94,7 @@ class SubtitleControl extends StatelessWidget {
                   _showColorPicker(
                     context,
                     settings.subtitleBackgroundColor,
-                    (color) => settings.setSubtitleBackgroundColor(color),
+                    (color) => settings.subtitleBackgroundColor = color,
                   );
                 },
               ),
@@ -179,7 +204,7 @@ class SubtitleControl extends StatelessWidget {
                     ? const Icon(Icons.check, color: Colors.green)
                     : null,
                 onTap: () {
-                  settings.setSubtitleFontFamily(font);
+                  settings.subtitleFontFamily = font;
                   Navigator.of(context).pop();
                 },
               );

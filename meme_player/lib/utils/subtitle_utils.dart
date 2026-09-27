@@ -3,22 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:subtitle/subtitle.dart';
 
 class SubtitleUtils {
-  /// Loads subtitles from a .srt file
-  static Future<List<SubtitleEntry>?> loadSubtitlesFromFile(String filePath) async {
-    try {
-      final file = File(filePath);
-      if (!file.existsSync()) {
-        return null;
-      }
-      
-      final content = await file.readAsString();
-      final subtitles = await SubtitleController().parseSubtitle(content);
-      return subtitles;
-    } catch (e) {
-      debugPrint('Error loading subtitles: $e');
-      return null;
-    }
-  }
+
   
   /// Finds a subtitle file with the same name as the video file
   static Future<String?> findSubtitleFile(String videoFilePath) async {

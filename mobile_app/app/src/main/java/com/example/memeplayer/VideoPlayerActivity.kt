@@ -20,6 +20,8 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.switchmaterial.SwitchMaterial
 import android.os.Handler
 import android.os.Looper
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.ContentUris
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -45,8 +47,35 @@ import android.content.IntentFilter
 import android.graphics.drawable.Icon
 import android.util.Rational
 import android.view.WindowManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.TextureView
+import android.content.ContentValues
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.SeekParameters
 import androidx.core.content.ContextCompat
+import com.example.memeplayer.ui.PlayerHudHelper
+import com.example.memeplayer.transcript.TranscriptAdapter
+import com.example.memeplayer.transcript.TranscriptHelper
+import com.example.memeplayer.moment.SavedMoment
+import com.example.memeplayer.moment.SavedMomentRepository
+import com.example.memeplayer.moment.TimelineMarkersOverlay
+import com.example.memeplayer.moment.SavedMomentsAdapter
+import android.media.MediaMetadataRetriever
+import com.example.memeplayer.memegrid.MemeGridHelper
+import com.example.memeplayer.memegrid.MemeGridComposer
+import com.example.memeplayer.memegrid.MemeGridLayout
+import com.example.memeplayer.memegrid.MemeAnnotation
+import com.example.memeplayer.memegrid.DrawingTool
+import com.example.memeplayer.memegrid.MemeDrawingOverlayView
+import java.util.UUID
+import androidx.recyclerview.widget.RecyclerView
+import android.text.Editable
+import android.text.TextWatcher
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.google.android.material.floatingactionbutton.FloatingActionButton
@@ -128,6 +157,36 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var lastScreenLockTapAt: Long = 0L
     private var audioOnlyModeEnabled: Boolean = false
     private var pendingRestorePositionMs: Long? = null
+    
+    // Feature Infrastructure & State
+    private var playerHudHelper: PlayerHudHelper? = null
+    private var loopPointA: Long? = null
+    private var loopPointB: Long? = null
+    private var isLoopActive: Boolean = false
+    private lateinit var momentRepository: SavedMomentRepository
+    private var timelineMarkersOverlay: TimelineMarkersOverlay? = null
+    private var currentMomentsDialog: BottomSheetDialog? = null
+    private var currentMemeGridDialog: BottomSheetDialog? = null
+    private var currentMemeGridLayout: MemeGridLayout = MemeGridLayout.HORIZONTAL_3
+    private val rawFrameBitmaps: Array<Bitmap?> = arrayOfNulls(4)
+    private val memeGridFrames: Array<Bitmap?> = arrayOfNulls(4)
+    private val frameAnnotations: Array<List<MemeAnnotation>> = Array(4) { emptyList() }
+    private var currentMemeGridPreviewBitmap: Bitmap? = null
+    private var originalPlaybackSpeed: Float = 1.0f
+    private var isSpeedBoosted: Boolean = false
+    private var isHoldingBoostKey: Boolean = false
+    private var isCapturingSnapshot: Boolean = false
+    private val boostPendingRunnable = Runnable {
+        if (isHoldingBoostKey && !isSpeedBoosted) {
+            val p = player
+            if (p != null) {
+                originalPlaybackSpeed = p.playbackParameters.speed
+                p.setPlaybackSpeed(2.5f)
+                isSpeedBoosted = true
+                playerHudHelper?.show("⚡ 2.5x Boost", 3000L)
+            }
+        }
+    }
     
     // PiP mode constants
     companion object {
@@ -370,7 +429,32 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
 
+        // Initialize HUD Helper
+        findViewById<TextView>(R.id.player_hud_text)?.let { hudTextView ->
+            playerHudHelper = PlayerHudHelper(hudTextView)
+        }
+
+        momentRepository = SavedMomentRepository(this)
+        timelineMarkersOverlay = findViewById(R.id.timeline_markers_overlay)
+        timelineMarkersOverlay?.onMarkerClick = { moment ->
+            restoreMomentLoop(moment)
+        }
+        timeline.post {
+            timelineMarkersOverlay?.setPadding(timeline.paddingLeft, 0, timeline.paddingRight, 0)
+        }
+        reloadMomentsForCurrentVideo()
+
         val subtitleText = findViewById<TextView>(R.id.subtitle_text)
+        subtitleText.setOnClickListener {
+            val p = player ?: return@setOnClickListener
+            val idx = currentSubtitleIndex
+            if (idx in subtitleMap.indices) {
+                val cue = subtitleMap[idx]
+                val cueStart = (cue.first + subtitleDelayMs).coerceAtLeast(0L)
+                p.seekTo(cueStart)
+                playerHudHelper?.show("⏪ Phụ đề [${formatDurationLabel(cueStart)}]")
+            }
+        }
         subtitleText.setOnLongClickListener {
             subtitlesEnabled = !subtitlesEnabled
             if (!subtitlesEnabled) subtitleText.text = ""
@@ -562,6 +646,26 @@ class VideoPlayerActivity : AppCompatActivity() {
                         resetAutoHideTimer()
                         true
                     }
+                    R.id.action_transcript -> {
+                        showTranscriptDrawer()
+                        resetAutoHideTimer()
+                        true
+                    }
+                    R.id.action_save_moment -> {
+                        promptSaveActiveMoment()
+                        resetAutoHideTimer()
+                        true
+                    }
+                    R.id.action_view_moments -> {
+                        showSavedMomentsDialog()
+                        resetAutoHideTimer()
+                        true
+                    }
+                    R.id.action_create_meme_grid -> {
+                        showMemeGridComposerDialog()
+                        resetAutoHideTimer()
+                        true
+                    }
                     R.id.action_pip -> {
                         enterPipMode()
                         true
@@ -590,18 +694,143 @@ class VideoPlayerActivity : AppCompatActivity() {
                     subtitleText.visibility = View.VISIBLE
                 }
             }
-            uiHandler.postDelayed({ tick() }, 200)
+            currentTranscriptAdapter?.updateActivePosition(adjustedPositionMs)
+            // A-B Loop evaluation
+            if (isLoopActive) {
+                val start = loopPointA ?: 0L
+                val end = loopPointB ?: Long.MAX_VALUE
+                if (positionMs >= end) {
+                    p.seekTo(start)
+                }
+            }
+
+            uiHandler.postDelayed({ tick() }, 100)
         }
         tick()
 
-        // Keyboard shortcut: P to PiP (for devices with keyboard)
+        // Global Input Contract & Shortcuts
         controlsContainer.isFocusableInTouchMode = true
         controlsContainer.requestFocus()
         controlsContainer.setOnKeyListener { _, keyCode, event ->
-            if (event.action == android.view.KeyEvent.ACTION_DOWN && keyCode == android.view.KeyEvent.KEYCODE_P) {
-                enterPipMode()
-                true
-            } else false
+            // Prevent handling shortcuts if focus is inside an editable text field
+            val currentFocusedView = currentFocus
+            if (currentFocusedView is android.widget.EditText) {
+                return@setOnKeyListener false
+            }
+
+            val isAltPressed = event.isAltPressed
+            val isActionDown = event.action == android.view.KeyEvent.ACTION_DOWN
+            val isActionUp = event.action == android.view.KeyEvent.ACTION_UP
+            val isFirstDown = isActionDown && event.repeatCount == 0
+
+            when (keyCode) {
+                android.view.KeyEvent.KEYCODE_P -> {
+                    if (isFirstDown) {
+                        enterPipMode()
+                        return@setOnKeyListener true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_SPACE -> {
+                    if (isFirstDown) {
+                        val p = player
+                        if (p != null) {
+                            if (p.isPlaying) p.pause() else p.play()
+                        }
+                        return@setOnKeyListener true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_PERIOD -> {
+                    // Frame Step Forward (.)
+                    if (isFirstDown) {
+                        stepFrame(forward = true)
+                        return@setOnKeyListener true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_COMMA -> {
+                    // Frame Step Backward (,)
+                    if (isFirstDown) {
+                        stepFrame(forward = false)
+                        return@setOnKeyListener true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_LEFT_BRACKET -> {
+                    if (isFirstDown) {
+                        if (isAltPressed) {
+                            // Alt + [: Subtitle Delay -100ms
+                            adjustSubtitleDelay(-100L)
+                        } else if (event.isCtrlPressed) {
+                            // Ctrl + [: Save Moment
+                            promptSaveActiveMoment()
+                        } else {
+                            // [: Set Loop A
+                            setLoopPointA()
+                        }
+                        return@setOnKeyListener true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_RIGHT_BRACKET -> {
+                    if (isFirstDown) {
+                        if (isAltPressed) {
+                            // Alt + ]: Subtitle Delay +100ms
+                            adjustSubtitleDelay(100L)
+                        } else {
+                            // ]: Set Loop B
+                            setLoopPointB()
+                        }
+                        return@setOnKeyListener true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_BACKSLASH -> {
+                    // \: Clear Loop
+                    if (isFirstDown) {
+                        clearLoop()
+                        return@setOnKeyListener true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_L -> {
+                    // Hold L: Temporary 2.5x Boost
+                    if (isFirstDown) {
+                        isHoldingBoostKey = true
+                        uiHandler.postDelayed(boostPendingRunnable, 250L)
+                        return@setOnKeyListener true
+                    } else if (isActionUp) {
+                        isHoldingBoostKey = false
+                        uiHandler.removeCallbacks(boostPendingRunnable)
+                        if (isSpeedBoosted) {
+                            player?.setPlaybackSpeed(originalPlaybackSpeed)
+                            isSpeedBoosted = false
+                            playerHudHelper?.show("Tốc độ: ${originalPlaybackSpeed}x", 1000L)
+                        }
+                        return@setOnKeyListener true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_S -> {
+                    // Shift + S: Create 3-Frame Meme | S: Snapshot Frame
+                    if (isFirstDown) {
+                        if (event.isShiftPressed) {
+                            showMemeGridComposerDialog()
+                        } else {
+                            captureFrameSnapshot()
+                        }
+                        return@setOnKeyListener true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_T -> {
+                    // T: Transcript Drawer
+                    if (isFirstDown) {
+                        showTranscriptDrawer()
+                        return@setOnKeyListener true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_M -> {
+                    // M: Save Moment
+                    if (isFirstDown) {
+                        promptSaveActiveMoment()
+                        return@setOnKeyListener true
+                    }
+                }
+            }
+            false
         }
 
         // Timeline update loop
@@ -612,6 +841,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                     val pos = p.currentPosition
                     txtDuration.text = formatDurationLabel(dur)
                     timelinePreviewController?.updateDuration(dur)
+                    timelineMarkersOverlay?.durationMs = dur
                     if (!isTimelineScrubbing) {
                         txtCurrent.text = formatDurationLabel(pos)
                     }
@@ -1000,6 +1230,12 @@ class VideoPlayerActivity : AppCompatActivity() {
                         bindPreviewIfNeeded()
                     }
                     if (playbackState == Player.STATE_ENDED) {
+                        currentVideoUri?.let { uri ->
+                            val dur = exoPlayer.duration
+                            if (dur > 0) {
+                                historyService.savePlaybackPosition(uri, currentVideoName, 0L, dur)
+                            }
+                        }
                         showVideoEndDialog()
                     }
                 }
@@ -1044,6 +1280,21 @@ class VideoPlayerActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         
+        hideSnapshotActionBanner()
+        currentTranscriptDialog?.dismiss()
+        currentMomentsDialog?.dismiss()
+        currentMemeGridDialog?.dismiss()
+        currentMemeGridDialog = null
+        releaseMemeGridBitmaps()
+
+        // Reset speed boost if activity loses focus or pauses
+        uiHandler.removeCallbacks(boostPendingRunnable)
+        if (isSpeedBoosted) {
+            player?.setPlaybackSpeed(originalPlaybackSpeed)
+            isSpeedBoosted = false
+            isHoldingBoostKey = false
+        }
+
         // Save playback position to history when pausing
         currentVideoUri?.let { uri ->
             player?.let { player ->
@@ -1068,6 +1319,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         player?.let(::applyAudioOnlyMode)
         
+        reloadMomentsForCurrentVideo()
+
         // Show controls when resuming the activity
         showControls()
     }
@@ -1102,6 +1355,14 @@ class VideoPlayerActivity : AppCompatActivity() {
             unregisterReceiver(pipReceiver)
         } catch (_: IllegalArgumentException) {
         }
+        currentTranscriptDialog?.dismiss()
+        currentTranscriptDialog = null
+        currentTranscriptAdapter = null
+        currentMomentsDialog?.dismiss()
+        currentMomentsDialog = null
+        currentMemeGridDialog?.dismiss()
+        currentMemeGridDialog = null
+        releaseMemeGridBitmaps()
         player?.release()
         player = null
         timelinePreviewController?.release()
@@ -1252,6 +1513,23 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         currentVideoUri = videoUri
         
+        // Reset A-B Loop for new media
+        loopPointA = null
+        loopPointB = null
+        isLoopActive = false
+
+        currentTranscriptDialog?.dismiss()
+        currentTranscriptDialog = null
+        currentTranscriptAdapter = null
+
+        currentMomentsDialog?.dismiss()
+        currentMomentsDialog = null
+        reloadMomentsForCurrentVideo()
+
+        currentMemeGridDialog?.dismiss()
+        currentMemeGridDialog = null
+        releaseMemeGridBitmaps()
+
         // Fallback title temporarily
         currentVideoName = videoUri.lastPathSegment?.substringAfterLast('/') ?: "Video"
         subtitleMap = emptyList()
@@ -2214,6 +2492,881 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             .setNegativeButton("Hủy", null)
             .show()
+    }
+
+    private fun stepFrame(forward: Boolean) {
+        val p = player ?: return
+        if (p.isPlaying) {
+            p.pause()
+        }
+        val videoFormat = p.videoFormat
+        val fps = if (videoFormat != null && videoFormat.frameRate > 0f) videoFormat.frameRate else 30.0f
+        val frameDurationMs = (1000.0 / fps).toLong().coerceAtLeast(16L)
+
+        // Use EXACT seek parameters during paused frame stepping
+        p.setSeekParameters(SeekParameters.EXACT)
+        val current = p.currentPosition
+        val target = if (forward) {
+            (current + frameDurationMs).coerceAtMost(p.duration.coerceAtLeast(0L))
+        } else {
+            (current - frameDurationMs).coerceAtLeast(0L)
+        }
+        p.seekTo(target)
+        val dirSymbol = if (forward) "▶" else "◀"
+        playerHudHelper?.show("$dirSymbol Frame Step [${formatDurationLabel(target)}]")
+    }
+
+    private fun setLoopPointA() {
+        val p = player ?: return
+        val pos = p.currentPosition
+        loopPointA = pos
+        isLoopActive = false
+        playerHudHelper?.show("🔄 Điểm A: ${formatDurationLabel(pos)}")
+    }
+
+    private fun setLoopPointB() {
+        val p = player ?: return
+        val pos = p.currentPosition
+        val start = loopPointA
+        if (start == null) {
+            playerHudHelper?.show("⚠️ Hãy đặt Điểm A trước ([)")
+            return
+        }
+        if (pos <= start) {
+            playerHudHelper?.show("⚠️ Điểm B phải lớn hơn Điểm A")
+            return
+        }
+        loopPointB = pos
+        isLoopActive = true
+        playerHudHelper?.show("🔁 Loop A-B: ${formatDurationLabel(start)} ➔ ${formatDurationLabel(pos)}")
+    }
+
+    private fun clearLoop() {
+        loopPointA = null
+        loopPointB = null
+        isLoopActive = false
+        playerHudHelper?.show("⏹ Đã hủy Loop A-B")
+    }
+
+    private fun adjustSubtitleDelay(deltaMs: Long) {
+        subtitleDelayMs += deltaMs
+        saveCurrentSubtitleSettings()
+        val sign = if (subtitleDelayMs > 0) "+" else ""
+        playerHudHelper?.show("💬 Subtitle Offset: $sign${subtitleDelayMs}ms")
+    }
+
+    private var currentTranscriptDialog: BottomSheetDialog? = null
+    private var currentTranscriptAdapter: TranscriptAdapter? = null
+
+    private fun setLoopRange(startMs: Long, endMs: Long) {
+        if (endMs <= startMs) return
+        loopPointA = startMs
+        loopPointB = endMs
+        isLoopActive = true
+        player?.seekTo(startMs)
+        playerHudHelper?.show("🔁 Loop: ${formatDurationLabel(startMs)} ➔ ${formatDurationLabel(endMs)}")
+    }
+
+    private fun showTranscriptDrawer() {
+        if (isFinishing || isDestroyed) return
+        currentTranscriptDialog?.dismiss()
+
+        val dialog = BottomSheetDialog(this)
+        currentTranscriptDialog = dialog
+        val view = layoutInflater.inflate(R.layout.dialog_transcript, null)
+        dialog.setContentView(view)
+
+        val txtEmpty = view.findViewById<TextView>(R.id.txt_transcript_empty)
+        val recycler = view.findViewById<RecyclerView>(R.id.recycler_transcript_cues)
+        val editSearch = view.findViewById<EditText>(R.id.edit_search_transcript)
+        val btnClear = view.findViewById<View>(R.id.btn_clear_search)
+        val btnClose = view.findViewById<View>(R.id.btn_close_transcript)
+
+        btnClose?.setOnClickListener { dialog.dismiss() }
+
+        val currentCues = subtitleMap
+        if (currentCues.isEmpty()) {
+            txtEmpty?.visibility = View.VISIBLE
+            txtEmpty?.text = "Không có phụ đề khả dụng"
+            recycler?.visibility = View.GONE
+            editSearch?.isEnabled = false
+        } else {
+            txtEmpty?.visibility = View.GONE
+            recycler?.visibility = View.VISIBLE
+            editSearch?.isEnabled = true
+
+            val adapter = TranscriptAdapter(
+                onCueClick = { cue ->
+                    player?.seekTo(cue.first)
+                    playerHudHelper?.show("⏩ [${formatDurationLabel(cue.first)}]")
+                },
+                onCueLoopClick = { cue ->
+                    if (TranscriptHelper.isValidLoopRange(cue.first, cue.second)) {
+                        setLoopRange(cue.first, cue.second)
+                    }
+                },
+                formatTime = { ms -> formatDurationLabel(ms) }
+            )
+            currentTranscriptAdapter = adapter
+
+            val layoutManager = LinearLayoutManager(this)
+            recycler?.layoutManager = layoutManager
+            recycler?.adapter = adapter
+            adapter.submitList(currentCues)
+
+            val curPos = (player?.currentPosition ?: 0L) - subtitleDelayMs
+            adapter.updateActivePosition(curPos)
+            val activeIndex = adapter.getActiveCueIndex()
+            if (activeIndex in currentCues.indices) {
+                layoutManager.scrollToPositionWithOffset(activeIndex, 40)
+            }
+
+            editSearch?.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    val query = s?.toString() ?: ""
+                    btnClear?.visibility = if (query.isNotEmpty()) View.VISIBLE else View.GONE
+                    val filtered = TranscriptHelper.filterCues(currentCues, query)
+                    adapter.submitList(filtered)
+                    if (filtered.isEmpty()) {
+                        txtEmpty?.visibility = View.VISIBLE
+                        txtEmpty?.text = "Không tìm thấy lời thoại phù hợp"
+                        recycler?.visibility = View.GONE
+                    } else {
+                        txtEmpty?.visibility = View.GONE
+                        recycler?.visibility = View.VISIBLE
+                    }
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+
+            btnClear?.setOnClickListener {
+                editSearch?.setText("")
+            }
+        }
+
+        dialog.setOnDismissListener {
+            currentTranscriptDialog = null
+            currentTranscriptAdapter = null
+        }
+
+        dialog.show()
+    }
+
+    private fun reloadMomentsForCurrentVideo() {
+        val videoUriStr = currentVideoUri?.toString()
+        if (videoUriStr == null) {
+            timelineMarkersOverlay?.moments = emptyList()
+            return
+        }
+        val moments = momentRepository.getMoments(videoUriStr)
+        timelineMarkersOverlay?.moments = moments
+    }
+
+    private fun restoreMomentLoop(moment: SavedMoment) {
+        setLoopRange(moment.startMs, moment.endMs)
+        playerHudHelper?.show("⭐ Moment: ${moment.name} (${formatDurationLabel(moment.startMs)} ➔ ${formatDurationLabel(moment.endMs)})")
+    }
+
+    private fun promptSaveActiveMoment() {
+        if (!isLoopActive || loopPointA == null || loopPointB == null) {
+            playerHudHelper?.show("No active loop")
+            return
+        }
+        val start = loopPointA ?: return
+        val end = loopPointB ?: return
+        if (end <= start) {
+            playerHudHelper?.show("No active loop")
+            return
+        }
+
+        val videoUriStr = currentVideoUri?.toString() ?: return
+        val input = EditText(this).apply {
+            hint = "This is hilarious..."
+            setSingleLine(true)
+            val paddingPx = (16 * resources.displayMetrics.density).toInt()
+            setPadding(paddingPx, paddingPx, paddingPx, paddingPx)
+        }
+
+        val container = FrameLayout(this).apply {
+            addView(input, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                val marginPx = (16 * resources.displayMetrics.density).toInt()
+                setMargins(marginPx, marginPx / 2, marginPx, 0)
+            })
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Save Moment")
+            .setMessage("${formatDurationLabel(start)} ➔ ${formatDurationLabel(end)}")
+            .setView(container)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+
+        dialog.setOnShowListener {
+            val saveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            saveBtn.setOnClickListener {
+                val name = input.text.toString().trim()
+                if (name.isEmpty()) {
+                    input.error = "Name cannot be empty"
+                    return@setOnClickListener
+                }
+                val newMoment = SavedMoment(
+                    id = UUID.randomUUID().toString(),
+                    videoKey = videoUriStr,
+                    name = name,
+                    startMs = start,
+                    endMs = end,
+                    createdAt = System.currentTimeMillis()
+                )
+                momentRepository.saveMoment(newMoment)
+                reloadMomentsForCurrentVideo()
+                playerHudHelper?.show("⭐ Saved moment: \"$name\"")
+                dialog.dismiss()
+            }
+            input.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
+
+        dialog.show()
+    }
+
+    private fun showSavedMomentsDialog() {
+        if (isFinishing || isDestroyed) return
+        currentMomentsDialog?.dismiss()
+
+        val videoUriStr = currentVideoUri?.toString() ?: return
+
+        val dialog = BottomSheetDialog(this)
+        currentMomentsDialog = dialog
+        val view = layoutInflater.inflate(R.layout.dialog_saved_moments, null)
+        dialog.setContentView(view)
+
+        val txtEmpty = view.findViewById<TextView>(R.id.txt_moments_empty)
+        val recycler = view.findViewById<RecyclerView>(R.id.recycler_saved_moments)
+        val btnClose = view.findViewById<View>(R.id.btn_close_moments)
+
+        btnClose?.setOnClickListener { dialog.dismiss() }
+
+        var adapter: SavedMomentsAdapter? = null
+        fun refreshList() {
+            val currentList = momentRepository.getMoments(videoUriStr)
+            if (currentList.isEmpty()) {
+                txtEmpty?.visibility = View.VISIBLE
+                recycler?.visibility = View.GONE
+            } else {
+                txtEmpty?.visibility = View.GONE
+                recycler?.visibility = View.VISIBLE
+                adapter?.submitList(currentList)
+            }
+            reloadMomentsForCurrentVideo()
+        }
+
+        adapter = SavedMomentsAdapter(
+            onMomentClick = { moment ->
+                restoreMomentLoop(moment)
+                dialog.dismiss()
+            },
+            onMomentDeleteClick = { moment ->
+                momentRepository.deleteMoment(videoUriStr, moment.id)
+                refreshList()
+                playerHudHelper?.show("🗑 Deleted moment: \"${moment.name}\"")
+            },
+            formatTime = { ms -> formatDurationLabel(ms) }
+        )
+
+        recycler?.layoutManager = LinearLayoutManager(this)
+        recycler?.adapter = adapter
+
+        refreshList()
+
+        dialog.setOnDismissListener {
+            currentMomentsDialog = null
+        }
+
+        dialog.show()
+    }
+
+    private val hideSnapshotBannerRunnable = Runnable {
+        findViewById<View>(R.id.snapshot_action_banner)?.visibility = View.GONE
+    }
+
+    private fun hideSnapshotActionBanner() {
+        uiHandler.removeCallbacks(hideSnapshotBannerRunnable)
+        findViewById<View>(R.id.snapshot_action_banner)?.visibility = View.GONE
+    }
+
+    private fun captureFrameWithRetriever(onCaptured: (Bitmap?) -> Unit) {
+        val uri = currentVideoUri
+        val posMs = player?.currentPosition ?: 0L
+        if (uri == null) {
+            runOnUiThread { onCaptured(null) }
+            return
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            var retriever: MediaMetadataRetriever? = null
+            var frame: Bitmap? = null
+            try {
+                retriever = MediaMetadataRetriever()
+                retriever.setDataSource(this@VideoPlayerActivity, uri)
+                frame = retriever.getFrameAtTime(posMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: retriever.getFrameAtTime(posMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } catch (e: Exception) {
+                frame = null
+            } finally {
+                try {
+                    retriever?.release()
+                } catch (ignored: Exception) {}
+            }
+            withContext(Dispatchers.Main) {
+                onCaptured(frame)
+            }
+        }
+    }
+
+    private fun capturePlayerFrame(onCaptured: (Bitmap?) -> Unit) {
+        val pv = playerView
+        val surfaceView = pv.videoSurfaceView
+        if (surfaceView is SurfaceView) {
+            val width = surfaceView.width
+            val height = surfaceView.height
+            if (width <= 0 || height <= 0) {
+                captureFrameWithRetriever(onCaptured)
+                return
+            }
+
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                PixelCopy.request(surfaceView, bitmap, { copyResult ->
+                    if (copyResult == PixelCopy.SUCCESS) {
+                        runOnUiThread { onCaptured(bitmap) }
+                    } else {
+                        captureFrameWithRetriever(onCaptured)
+                    }
+                }, uiHandler)
+            } catch (e: Exception) {
+                captureFrameWithRetriever(onCaptured)
+            }
+        } else if (surfaceView is TextureView) {
+            val bitmap = surfaceView.bitmap
+            if (bitmap != null) {
+                runOnUiThread { onCaptured(bitmap) }
+            } else {
+                captureFrameWithRetriever(onCaptured)
+            }
+        } else {
+            captureFrameWithRetriever(onCaptured)
+        }
+    }
+
+    private fun captureFrameSnapshot() {
+        if (isCapturingSnapshot) return
+        if (player == null) return
+        isCapturingSnapshot = true
+        capturePlayerFrame { bitmap ->
+            if (bitmap != null) {
+                processAndSaveSnapshot(bitmap)
+            } else {
+                isCapturingSnapshot = false
+                runOnUiThread {
+                    playerHudHelper?.show("⚠️ Snapshot failed")
+                }
+            }
+        }
+    }
+
+    private fun releaseMemeGridBitmaps() {
+        for (i in 0 until 4) {
+            rawFrameBitmaps[i]?.let {
+                if (!it.isRecycled) it.recycle()
+            }
+            rawFrameBitmaps[i] = null
+
+            memeGridFrames[i]?.let {
+                if (!it.isRecycled && it != rawFrameBitmaps[i]) it.recycle()
+            }
+            memeGridFrames[i] = null
+            frameAnnotations[i] = emptyList()
+        }
+        currentMemeGridPreviewBitmap?.let {
+            if (!it.isRecycled) it.recycle()
+        }
+        currentMemeGridPreviewBitmap = null
+    }
+
+    private fun showFrameAnnotationDialog(slotIndex: Int, onSaved: () -> Unit) {
+        if (isFinishing || isDestroyed) return
+        val baseBitmap = rawFrameBitmaps[slotIndex] ?: memeGridFrames[slotIndex] ?: return
+
+        val annotationDialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val view = layoutInflater.inflate(R.layout.dialog_frame_annotation, null)
+        annotationDialog.setContentView(view)
+
+        val imgBase = view.findViewById<ImageView>(R.id.img_annotation_base)
+        val drawingView = view.findViewById<MemeDrawingOverlayView>(R.id.drawing_overlay_view)
+        val btnClose = view.findViewById<View>(R.id.btn_close_annotation)
+        val btnCancel = view.findViewById<Button>(R.id.btn_cancel_annotation)
+        val btnApply = view.findViewById<Button>(R.id.btn_apply_annotation)
+
+        val btnPen = view.findViewById<Button>(R.id.btn_tool_pen)
+        val btnArrow = view.findViewById<Button>(R.id.btn_tool_arrow)
+        val btnRect = view.findViewById<Button>(R.id.btn_tool_rect)
+        val btnCircle = view.findViewById<Button>(R.id.btn_tool_circle)
+        val btnUndo = view.findViewById<Button>(R.id.btn_tool_undo)
+        val btnClear = view.findViewById<Button>(R.id.btn_tool_clear)
+
+        val colorRed = view.findViewById<View>(R.id.color_red)
+        val colorYellow = view.findViewById<View>(R.id.color_yellow)
+        val colorWhite = view.findViewById<View>(R.id.color_white)
+        val colorBlack = view.findViewById<View>(R.id.color_black)
+        val colorCyan = view.findViewById<View>(R.id.color_cyan)
+
+        imgBase?.setImageBitmap(baseBitmap)
+        drawingView?.annotations?.clear()
+        drawingView?.annotations?.addAll(frameAnnotations[slotIndex])
+        drawingView?.invalidate()
+
+        fun updateToolUI(selected: DrawingTool) {
+            drawingView?.currentTool = selected
+            btnPen?.alpha = if (selected == DrawingTool.PEN) 1.0f else 0.5f
+            btnArrow?.alpha = if (selected == DrawingTool.ARROW) 1.0f else 0.5f
+            btnRect?.alpha = if (selected == DrawingTool.RECTANGLE) 1.0f else 0.5f
+            btnCircle?.alpha = if (selected == DrawingTool.CIRCLE) 1.0f else 0.5f
+        }
+        updateToolUI(DrawingTool.PEN)
+
+        btnPen?.setOnClickListener { updateToolUI(DrawingTool.PEN) }
+        btnArrow?.setOnClickListener { updateToolUI(DrawingTool.ARROW) }
+        btnRect?.setOnClickListener { updateToolUI(DrawingTool.RECTANGLE) }
+        btnCircle?.setOnClickListener { updateToolUI(DrawingTool.CIRCLE) }
+        btnUndo?.setOnClickListener { drawingView?.undo() }
+        btnClear?.setOnClickListener { drawingView?.clear() }
+
+        fun selectColor(color: Int, selectedView: View?) {
+            drawingView?.currentColor = color
+            val allColors = listOf(colorRed, colorYellow, colorWhite, colorBlack, colorCyan)
+            for (cView in allColors) {
+                cView?.scaleX = if (cView == selectedView) 1.25f else 1.0f
+                cView?.scaleY = if (cView == selectedView) 1.25f else 1.0f
+            }
+        }
+        selectColor(Color.parseColor("#F44336"), colorRed)
+
+        colorRed?.setOnClickListener { selectColor(Color.parseColor("#F44336"), colorRed) }
+        colorYellow?.setOnClickListener { selectColor(Color.parseColor("#FFEB3B"), colorYellow) }
+        colorWhite?.setOnClickListener { selectColor(Color.parseColor("#FFFFFF"), colorWhite) }
+        colorBlack?.setOnClickListener { selectColor(Color.parseColor("#000000"), colorBlack) }
+        colorCyan?.setOnClickListener { selectColor(Color.parseColor("#00E5FF"), colorCyan) }
+
+        btnClose?.setOnClickListener { annotationDialog.dismiss() }
+        btnCancel?.setOnClickListener { annotationDialog.dismiss() }
+
+        btnApply?.setOnClickListener {
+            val annotated = drawingView?.renderToBitmap(baseBitmap) ?: baseBitmap
+            frameAnnotations[slotIndex] = drawingView?.annotations?.toList().orEmpty()
+            memeGridFrames[slotIndex]?.let {
+                if (!it.isRecycled && it != baseBitmap && it != annotated) it.recycle()
+            }
+            memeGridFrames[slotIndex] = annotated
+            onSaved()
+            annotationDialog.dismiss()
+            playerHudHelper?.show("✏️ Đã áp dụng vẽ cho Khung ${slotIndex + 1}")
+        }
+
+        annotationDialog.show()
+    }
+
+    private fun showMemeGridComposerDialog() {
+        if (isFinishing || isDestroyed) return
+        currentMemeGridDialog?.dismiss()
+        releaseMemeGridBitmaps()
+
+        val dialog = BottomSheetDialog(this)
+        currentMemeGridDialog = dialog
+        val view = layoutInflater.inflate(R.layout.dialog_meme_grid_composer, null)
+        dialog.setContentView(view)
+
+        val btnClose = view.findViewById<View>(R.id.btn_close_meme_grid)
+        btnClose?.setOnClickListener { dialog.dismiss() }
+
+        val layoutEdit = view.findViewById<View>(R.id.layout_meme_edit)
+        val layoutPreview = view.findViewById<View>(R.id.layout_meme_preview)
+        val imgPreview = view.findViewById<ImageView>(R.id.img_meme_composite_preview)
+        val editCaption = view.findViewById<EditText>(R.id.edit_meme_caption)
+
+        val btnSeekRewind = view.findViewById<View>(R.id.btn_meme_seek_rewind)
+        val btnPlayPause = view.findViewById<Button>(R.id.btn_meme_play_pause)
+        val btnSeekForward = view.findViewById<View>(R.id.btn_meme_seek_forward)
+
+        btnSeekRewind?.setOnClickListener { seekBy(-5000L) }
+        btnPlayPause?.setOnClickListener {
+            player?.let { p ->
+                if (p.isPlaying) p.pause() else p.play()
+            }
+        }
+        btnSeekForward?.setOnClickListener { seekBy(5000L) }
+
+        // Layout Format Buttons
+        val btnLayoutH3 = view.findViewById<Button>(R.id.btn_layout_h3)
+        val btnLayoutV3 = view.findViewById<Button>(R.id.btn_layout_v3)
+        val btnLayoutV2 = view.findViewById<Button>(R.id.btn_layout_v2)
+        val btnLayoutG4 = view.findViewById<Button>(R.id.btn_layout_g4)
+
+        // Slot Views
+        val wrappers = arrayOf(
+            view.findViewById<View>(R.id.wrapper_slot_1),
+            view.findViewById<View>(R.id.wrapper_slot_2),
+            view.findViewById<View>(R.id.wrapper_slot_3),
+            view.findViewById<View>(R.id.wrapper_slot_4)
+        )
+        val containers = arrayOf(
+            view.findViewById<View>(R.id.container_slot_1),
+            view.findViewById<View>(R.id.container_slot_2),
+            view.findViewById<View>(R.id.container_slot_3),
+            view.findViewById<View>(R.id.container_slot_4)
+        )
+        val imgSlots = arrayOf(
+            view.findViewById<ImageView>(R.id.img_frame_slot_1),
+            view.findViewById<ImageView>(R.id.img_frame_slot_2),
+            view.findViewById<ImageView>(R.id.img_frame_slot_3),
+            view.findViewById<ImageView>(R.id.img_frame_slot_4)
+        )
+        val emptyLayouts = arrayOf(
+            view.findViewById<View>(R.id.layout_slot_1_empty),
+            view.findViewById<View>(R.id.layout_slot_2_empty),
+            view.findViewById<View>(R.id.layout_slot_3_empty),
+            view.findViewById<View>(R.id.layout_slot_4_empty)
+        )
+        val badges = arrayOf(
+            view.findViewById<TextView>(R.id.txt_frame_slot_1_badge),
+            view.findViewById<TextView>(R.id.txt_frame_slot_2_badge),
+            view.findViewById<TextView>(R.id.txt_frame_slot_3_badge),
+            view.findViewById<TextView>(R.id.txt_frame_slot_4_badge)
+        )
+        val btnCaptures = arrayOf(
+            view.findViewById<Button>(R.id.btn_frame_slot_1_capture),
+            view.findViewById<Button>(R.id.btn_frame_slot_2_capture),
+            view.findViewById<Button>(R.id.btn_frame_slot_3_capture),
+            view.findViewById<Button>(R.id.btn_frame_slot_4_capture)
+        )
+        val btnDraws = arrayOf(
+            view.findViewById<Button>(R.id.btn_frame_slot_1_draw),
+            view.findViewById<Button>(R.id.btn_frame_slot_2_draw),
+            view.findViewById<Button>(R.id.btn_frame_slot_3_draw),
+            view.findViewById<Button>(R.id.btn_frame_slot_4_draw)
+        )
+
+        val btnPreview = view.findViewById<Button>(R.id.btn_preview_meme)
+        val btnCreate = view.findViewById<Button>(R.id.btn_create_meme)
+        val btnBackFromPreview = view.findViewById<Button>(R.id.btn_back_from_preview)
+        val btnConfirmExport = view.findViewById<Button>(R.id.btn_confirm_export_meme)
+
+        fun updateButtons() {
+            val allPopulated = MemeGridHelper.isReadyToCompose(memeGridFrames.toList(), currentMemeGridLayout)
+            btnPreview?.isEnabled = allPopulated
+            btnCreate?.isEnabled = allPopulated
+        }
+
+        fun updateSlotUI(i: Int) {
+            val frame = memeGridFrames[i]
+            if (frame != null && !frame.isRecycled) {
+                imgSlots[i]?.setImageBitmap(frame)
+                imgSlots[i]?.visibility = View.VISIBLE
+                emptyLayouts[i]?.visibility = View.GONE
+                badges[i]?.text = "Khung ${i + 1} ✓"
+                badges[i]?.setBackgroundColor(Color.parseColor("#4CAF50"))
+                btnCaptures[i]?.text = "Thay đổi"
+                btnDraws[i]?.isEnabled = true
+            } else {
+                imgSlots[i]?.setImageBitmap(null)
+                imgSlots[i]?.visibility = View.GONE
+                emptyLayouts[i]?.visibility = View.VISIBLE
+                badges[i]?.text = "Khung ${i + 1}"
+                badges[i]?.setBackgroundColor(Color.parseColor("#99000000"))
+                btnCaptures[i]?.text = "+ Chụp"
+                btnDraws[i]?.isEnabled = false
+            }
+        }
+
+        fun updateLayoutSelection(layout: MemeGridLayout) {
+            currentMemeGridLayout = layout
+            btnLayoutH3?.alpha = if (layout == MemeGridLayout.HORIZONTAL_3) 1.0f else 0.5f
+            btnLayoutV3?.alpha = if (layout == MemeGridLayout.VERTICAL_3) 1.0f else 0.5f
+            btnLayoutV2?.alpha = if (layout == MemeGridLayout.VERTICAL_2) 1.0f else 0.5f
+            btnLayoutG4?.alpha = if (layout == MemeGridLayout.GRID_4) 1.0f else 0.5f
+
+            wrappers[0]?.visibility = View.VISIBLE
+            wrappers[1]?.visibility = View.VISIBLE
+            wrappers[2]?.visibility = if (layout == MemeGridLayout.VERTICAL_2) View.GONE else View.VISIBLE
+            wrappers[3]?.visibility = if (layout == MemeGridLayout.GRID_4) View.VISIBLE else View.GONE
+
+            updateButtons()
+        }
+
+        btnLayoutH3?.setOnClickListener { updateLayoutSelection(MemeGridLayout.HORIZONTAL_3) }
+        btnLayoutV3?.setOnClickListener { updateLayoutSelection(MemeGridLayout.VERTICAL_3) }
+        btnLayoutV2?.setOnClickListener { updateLayoutSelection(MemeGridLayout.VERTICAL_2) }
+        btnLayoutG4?.setOnClickListener { updateLayoutSelection(MemeGridLayout.GRID_4) }
+        updateLayoutSelection(MemeGridLayout.HORIZONTAL_3)
+
+        fun captureSlot(slotIndex: Int) {
+            capturePlayerFrame { rawBitmap ->
+                if (rawBitmap == null) {
+                    runOnUiThread {
+                        playerHudHelper?.show("⚠️ Could not capture frame")
+                    }
+                    return@capturePlayerFrame
+                }
+                val downscaled = MemeGridComposer.downscaleIfNeeded(rawBitmap)
+                rawFrameBitmaps[slotIndex]?.let {
+                    if (!it.isRecycled && it != downscaled) it.recycle()
+                }
+                rawFrameBitmaps[slotIndex] = downscaled
+                frameAnnotations[slotIndex] = emptyList()
+
+                memeGridFrames[slotIndex]?.let {
+                    if (!it.isRecycled && it != downscaled) it.recycle()
+                }
+                memeGridFrames[slotIndex] = downscaled
+
+                runOnUiThread {
+                    updateSlotUI(slotIndex)
+                    updateButtons()
+                    playerHudHelper?.show("📸 Đã chụp Khung ${slotIndex + 1}")
+                }
+            }
+        }
+
+        for (i in 0 until 4) {
+            updateSlotUI(i)
+            containers[i]?.setOnClickListener { captureSlot(i) }
+            btnCaptures[i]?.setOnClickListener { captureSlot(i) }
+            btnDraws[i]?.setOnClickListener {
+                showFrameAnnotationDialog(i) {
+                    updateSlotUI(i)
+                    updateButtons()
+                }
+            }
+        }
+
+        fun generateCompositeBitmap(): Bitmap? {
+            val req = currentMemeGridLayout.requiredFrames
+            val frames = mutableListOf<Bitmap>()
+            for (i in 0 until req) {
+                val f = memeGridFrames[i] ?: return null
+                frames.add(f)
+            }
+
+            val caption = editCaption?.text?.toString()?.trim()
+            val hasCaption = !caption.isNullOrEmpty()
+            val dimensions = MemeGridHelper.calculateDimensionsForLayout(
+                sourceFrameWidth = frames[0].width,
+                sourceFrameHeight = frames[0].height,
+                hasCaption = hasCaption,
+                layout = currentMemeGridLayout
+            )
+            return MemeGridComposer.stitch(frames, caption, dimensions)
+        }
+
+        btnPreview?.setOnClickListener {
+            val composite = generateCompositeBitmap()
+            if (composite != null) {
+                currentMemeGridPreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
+                currentMemeGridPreviewBitmap = composite
+                imgPreview?.setImageBitmap(composite)
+                layoutEdit?.visibility = View.GONE
+                layoutPreview?.visibility = View.VISIBLE
+            } else {
+                playerHudHelper?.show("⚠️ Cần đủ ${currentMemeGridLayout.requiredFrames} khung hình để xem trước")
+            }
+        }
+
+        btnBackFromPreview?.setOnClickListener {
+            layoutPreview?.visibility = View.GONE
+            layoutEdit?.visibility = View.VISIBLE
+        }
+
+        fun executeExport() {
+            val req = currentMemeGridLayout.requiredFrames
+            if (!MemeGridHelper.isReadyToCompose(memeGridFrames.toList(), currentMemeGridLayout)) {
+                playerHudHelper?.show("⚠️ Cần đủ $req khung hình để tạo meme")
+                return
+            }
+            val frames = mutableListOf<Bitmap>()
+            for (i in 0 until req) {
+                val f = memeGridFrames[i] ?: return
+                frames.add(f)
+            }
+            val caption = editCaption?.text?.toString()?.trim()
+            val hasCaption = !caption.isNullOrEmpty()
+            val activeLayout = currentMemeGridLayout
+
+            playerHudHelper?.show("⏳ Đang ghép meme...")
+            dialog.dismiss()
+
+            lifecycleScope.launch(Dispatchers.Default) {
+                val dimensions = MemeGridHelper.calculateDimensionsForLayout(
+                    sourceFrameWidth = frames[0].width,
+                    sourceFrameHeight = frames[0].height,
+                    hasCaption = hasCaption,
+                    layout = activeLayout
+                )
+                val composite = MemeGridComposer.stitch(frames, caption, dimensions)
+
+                withContext(Dispatchers.IO) {
+                    try {
+                        val filename = MemeGridHelper.generateFilename()
+                        val contentValues = ContentValues().apply {
+                            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+                            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MemePlayer")
+                        }
+                        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+                        if (uri != null) {
+                            contentResolver.openOutputStream(uri)?.use { out ->
+                                composite.compress(Bitmap.CompressFormat.PNG, 100, out)
+                            }
+                            withContext(Dispatchers.Main) {
+                                showSnapshotActions(uri, filename)
+                                playerHudHelper?.show("🎉 Meme đã sẵn sàng!")
+                            }
+                        } else {
+                            withContext(Dispatchers.Main) {
+                                playerHudHelper?.show("⚠️ Could not create meme")
+                            }
+                        }
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            playerHudHelper?.show("⚠️ Could not create meme: ${e.message}")
+                        }
+                    } finally {
+                        if (!composite.isRecycled) composite.recycle()
+                        releaseMemeGridBitmaps()
+                    }
+                }
+            }
+        }
+
+        btnCreate?.setOnClickListener { executeExport() }
+        btnConfirmExport?.setOnClickListener { executeExport() }
+
+        dialog.setOnDismissListener {
+            currentMemeGridDialog = null
+            releaseMemeGridBitmaps()
+        }
+
+        dialog.show()
+    }
+
+    private fun processAndSaveSnapshot(baseBitmap: Bitmap) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val outputBitmap = baseBitmap.copy(Bitmap.Config.ARGB_8888, true)
+                // Burn subtitle if enabled and current subtitle is visible
+                val idx = currentSubtitleIndex
+                if (subtitlesEnabled && idx in subtitleMap.indices) {
+                    val subText = subtitleMap[idx].third
+                    if (subText.isNotBlank()) {
+                        val canvas = Canvas(outputBitmap)
+                        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.WHITE
+                            textSize = (outputBitmap.height * 0.045f).coerceAtLeast(32f)
+                            textAlign = Paint.Align.CENTER
+                            setShadowLayer(4f, 2f, 2f, Color.BLACK)
+                        }
+                        val x = outputBitmap.width / 2f
+                        val y = outputBitmap.height * 0.90f
+                        canvas.drawText(subText, x, y, paint)
+                    }
+                }
+
+                // Save image via MediaStore
+                val filename = "MemePlayer_${System.currentTimeMillis()}.png"
+                val contentValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MemePlayer")
+                }
+
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+                if (uri != null) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        outputBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                    withContext(Dispatchers.Main) {
+                        showSnapshotActions(uri, filename)
+                    }
+                } else {
+                    withContext(Dispatchers.Main) {
+                        playerHudHelper?.show("⚠️ Could not save snapshot")
+                    }
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    playerHudHelper?.show("⚠️ Snapshot failed: ${e.message}")
+                }
+            } finally {
+                isCapturingSnapshot = false
+            }
+        }
+    }
+
+    private fun showSnapshotActions(uri: Uri, filename: String) {
+        val banner = findViewById<View>(R.id.snapshot_action_banner) ?: return
+        val bannerText = findViewById<TextView>(R.id.snapshot_banner_text)
+        bannerText?.text = "📸 Đã lưu ảnh: $filename"
+
+        val btnCopy = findViewById<View>(R.id.btn_snapshot_copy)
+        val btnShare = findViewById<View>(R.id.btn_snapshot_share)
+
+        btnCopy?.setOnClickListener {
+            hideSnapshotActionBanner()
+            copySnapshotToClipboard(uri)
+        }
+
+        btnShare?.setOnClickListener {
+            hideSnapshotActionBanner()
+            shareSnapshot(uri)
+        }
+
+        uiHandler.removeCallbacks(hideSnapshotBannerRunnable)
+        banner.visibility = View.VISIBLE
+        uiHandler.postDelayed(hideSnapshotBannerRunnable, 5000L)
+    }
+
+    private fun copySnapshotToClipboard(uri: Uri) {
+        try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            if (clipboard == null) {
+                playerHudHelper?.show("⚠️ Copy failed")
+                return
+            }
+            val clip = ClipData.newUri(contentResolver, "Meme Snapshot", uri)
+            clipboard.setPrimaryClip(clip)
+            playerHudHelper?.show("📋 Copied")
+        } catch (e: Exception) {
+            playerHudHelper?.show("⚠️ Copy failed: ${e.message}")
+        }
+    }
+
+    private fun shareSnapshot(uri: Uri) {
+        try {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(shareIntent, "Share via...")
+            startActivity(chooser)
+        } catch (e: ActivityNotFoundException) {
+            playerHudHelper?.show("⚠️ No share target available")
+        } catch (e: Exception) {
+            playerHudHelper?.show("⚠️ Share failed: ${e.message}")
+        }
     }
 }
 

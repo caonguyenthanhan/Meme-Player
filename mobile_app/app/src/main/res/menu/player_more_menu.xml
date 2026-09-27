@@ -16,6 +16,18 @@
         android:id="@+id/action_subtitle_defaults"
         android:title="Default Subtitle Settings" />
     <item
+        android:id="@+id/action_transcript"
+        android:title="Transcript (T)" />
+    <item
+        android:id="@+id/action_save_moment"
+        android:title="Save Moment (M)" />
+    <item
+        android:id="@+id/action_view_moments"
+        android:title="Saved Moments" />
+    <item
+        android:id="@+id/action_create_meme_grid"
+        android:title="Create 3-Frame Meme (Shift+S)" />
+    <item
         android:id="@+id/action_rotate"
         android:title="Rotate" />
     <item

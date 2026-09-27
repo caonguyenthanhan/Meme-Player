@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:provider/provider.dart';
 import 'dart:io';
-import 'dart:ui';
 import 'dart:async';
 import '../models/media_file.dart';
 import '../models/app_settings.dart';
@@ -42,6 +44,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Uint8List? _thumbnailBytes;
   double _previewPosition = 0;
   bool _showPreview = false;
+  final FocusNode _focusNode = FocusNode();
+  
+  // Desktop Feature & Input States
+  String? _hudMessage;
+  Timer? _hudTimer;
+  Duration? _loopPointA;
+  Duration? _loopPointB;
+  bool _isLoopActive = false;
+  double _preBoostSpeed = 1.0;
+  bool _isSpeedBoosted = false;
+  bool _isHoldingL = false;
+  Timer? _boostKeyTimer;
+  Timer? _wheelDebounceTimer;
+  Duration? _pendingWheelPosition;
+  int _subtitleDelayMs = 0;
 
   bool get _isGif =>
       !_currentMedia.isVideo && _currentMedia.extension.toLowerCase() == 'gif';
@@ -60,14 +77,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _initializePlayer() async {
     try {
-      final file = File(_currentMedia.path);
-      if (!file.existsSync()) {
-        setState(() {
-          _errorMessage = 'Tệp không tồn tại: ${_currentMedia.path}';
-        });
-        return;
-      }
-
       if (_isGif) {
         setState(() {
           _isInitialized = true;
@@ -75,7 +84,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
         return;
       }
 
-      _videoPlayerController = VideoPlayerController.file(file);
+      if (kIsWeb) {
+        _videoPlayerController = VideoPlayerController.networkUrl(Uri.parse(_currentMedia.path));
+      } else {
+        final file = File(_currentMedia.path);
+        if (!file.existsSync()) {
+          setState(() {
+            _errorMessage = 'Tệp không tồn tại: ${_currentMedia.path}';
+          });
+          return;
+        }
+        _videoPlayerController = VideoPlayerController.file(file);
+      }
       await _videoPlayerController!.initialize();
 
       // Load subtitles if present
@@ -92,14 +112,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         looping: false,
         aspectRatio: _videoPlayerController!.value.aspectRatio,
         playbackSpeeds: [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0],
-        // Cần thiết lập tốc độ phát sau khi controller được khởi tạo
-        // và đã được liên kết với VideoPlayerController.
-        // Tham số playbackSpeed đã bị xóa khỏi constructor.
+        showControls: false,
       );
 
       // Thiết lập tốc độ phát ban đầu từ cài đặt
       if (settings.playbackSpeed != 1.0) {
-        await _chewieController!.setPlaybackSpeed(settings.playbackSpeed);
+        await _videoPlayerController!.setPlaybackSpeed(settings.playbackSpeed);
       }
 
       setState(() {
@@ -108,15 +126,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       _startHideControlsTimer();
 
-      // Listen to position updates for subtitle rendering
+      // Listen to position updates for subtitle rendering and auto-play next
       _positionListener = () {
-        final position = _videoPlayerController!.value.position;
+        if (_videoPlayerController == null) return;
+        final value = _videoPlayerController!.value;
+        final position = value.position;
+        final duration = value.duration;
+        
+        // Check A-B Loop
+        if (_isLoopActive && _loopPointB != null && _loopPointA != null) {
+          if (position >= _loopPointB!) {
+            _videoPlayerController!.seekTo(_loopPointA!);
+            return;
+          }
+        }
+
+        // Tự động chuyển video tiếp theo khi video hiện tại kết thúc
+        if (duration > Duration.zero && position >= duration && !value.isPlaying) {
+          final settings = Provider.of<AppSettings>(context, listen: false);
+          if (!settings.looping && _hasNext) {
+            _videoPlayerController!.removeListener(_positionListener);
+            _playNext();
+            return;
+          }
+        }
+
         // Lấy tốc độ phát từ VideoPlayerController, không phải ChewieController
-        final speed = _videoPlayerController!.value.playbackSpeed;
+        final speed = value.playbackSpeed;
         if (_currentMedia.subtitlePath != null) {
+          final adjustedMs = (position.inMilliseconds - _subtitleDelayMs).clamp(0, duration.inMilliseconds);
           final text = _subtitleService.getSubtitleTextAtPosition(
             _currentMedia.subtitlePath!,
-            position,
+            Duration(milliseconds: adjustedMs),
             speed,
           );
           if (text != _currentSubtitleText) {
@@ -226,27 +267,180 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  void _setPlaybackSpeed(double speed) {
-    if (_videoPlayerController != null) {
-      _videoPlayerController!.setPlaybackSpeed(speed);
-      final settings = Provider.of<AppSettings>(context, listen: false);
-      settings.setPlaybackSpeed(speed);
-      final volume = (1 / speed).clamp(0.3, 1.0);
-      _videoPlayerController!.setVolume(volume);
-      _startHideControlsTimer();
+  void _showHud(String message, {Duration timeout = const Duration(milliseconds: 1200)}) {
+    _hudTimer?.cancel();
+    setState(() {
+      _hudMessage = message;
+    });
+    _hudTimer = Timer(timeout, () {
+      if (mounted) {
+        setState(() {
+          _hudMessage = null;
+        });
+      }
+    });
+  }
+
+  void _stepFrame(bool forward) {
+    if (_videoPlayerController == null) return;
+    if (_videoPlayerController!.value.isPlaying) {
+      _videoPlayerController!.pause();
     }
+    final current = _videoPlayerController!.value.position;
+    final total = _videoPlayerController!.value.duration;
+    // Best-effort frame step for desktop (~33ms per frame)
+    const stepDuration = Duration(milliseconds: 33);
+    final target = forward
+        ? (current + stepDuration > total ? total : current + stepDuration)
+        : (current - stepDuration < Duration.zero ? Duration.zero : current - stepDuration);
+    _videoPlayerController!.seekTo(target);
+    _showHud('${forward ? "▶" : "◀"} Frame Step [${_formatDuration(target)}]');
+  }
+
+  void _setLoopA() {
+    if (_videoPlayerController == null) return;
+    final pos = _videoPlayerController!.value.position;
+    setState(() {
+      _loopPointA = pos;
+      _isLoopActive = false;
+    });
+    _showHud('🔄 Điểm A: ${_formatDuration(pos)}');
+  }
+
+  void _setLoopB() {
+    if (_videoPlayerController == null) return;
+    final pos = _videoPlayerController!.value.position;
+    if (_loopPointA == null) {
+      _showHud('⚠️ Hãy đặt Điểm A trước ([)');
+      return;
+    }
+    if (pos <= _loopPointA!) {
+      _showHud('⚠️ Điểm B phải lớn hơn Điểm A');
+      return;
+    }
+    setState(() {
+      _loopPointB = pos;
+      _isLoopActive = true;
+    });
+    _showHud('🔁 Loop A-B: ${_formatDuration(_loopPointA!)} ➔ ${_formatDuration(pos)}');
+  }
+
+  void _clearLoop() {
+    setState(() {
+      _loopPointA = null;
+      _loopPointB = null;
+      _isLoopActive = false;
+    });
+    _showHud('⏹ Đã hủy Loop A-B');
+  }
+
+  void _handlePointerScroll(PointerScrollEvent event, BoxConstraints constraints) {
+    if (_videoPlayerController == null) return;
+    final dx = event.scrollDelta.dx;
+    final dy = event.scrollDelta.dy;
+
+    // Phân biệt: Cuộn dọc ở 15% viền phải -> chỉnh volume
+    if (event.localPosition.dx >= constraints.maxWidth * 0.85) {
+      if (dy.abs() > 0) {
+        _changeVolume(dy < 0 ? 0.05 : -0.05);
+      }
+      return;
+    }
+
+    // Cuộn ngang hoặc cuộn chuột thông thường -> Seek với debounce
+    final deltaY = dy != 0 ? -dy : dx;
+    if (deltaY.abs() < 1) return;
+
+    final isShiftPressed = HardwareKeyboard.instance.isShiftPressed;
+    final isCtrlPressed = HardwareKeyboard.instance.isControlPressed;
+
+    final stepSeconds = isShiftPressed ? 1 : (isCtrlPressed ? 30 : 5);
+    final seekOffset = Duration(seconds: (deltaY > 0 ? 1 : -1) * stepSeconds);
+
+    final currentBase = _pendingWheelPosition ?? _videoPlayerController!.value.position;
+    final total = _videoPlayerController!.value.duration;
+    var target = currentBase + seekOffset;
+    if (target < Duration.zero) target = Duration.zero;
+    if (target > total) target = total;
+
+    _pendingWheelPosition = target;
+    final diff = target - _videoPlayerController!.value.position;
+    final signStr = diff.inSeconds >= 0 ? "+${diff.inSeconds}s" : "${diff.inSeconds}s";
+    _showHud('⏩ $signStr [${_formatDuration(target)} / ${_formatDuration(total)}]');
+
+    _wheelDebounceTimer?.cancel();
+    _wheelDebounceTimer = Timer(const Duration(milliseconds: 60), () {
+      if (_pendingWheelPosition != null) {
+        _videoPlayerController!.seekTo(_pendingWheelPosition!);
+        _pendingWheelPosition = null;
+      }
+    });
   }
 
   String _formatDuration(Duration duration) {
     String twoDigits(int n) => n.toString().padLeft(2, '0');
-    final hours = duration.inHours;
-    final minutes = duration.inMinutes.remainder(60);
-    final seconds = duration.inSeconds.remainder(60);
-    
-    if (hours > 0) {
-      return '$hours:${twoDigits(minutes)}:${twoDigits(seconds)}';
+    final minutes = twoDigits(duration.inMinutes.remainder(60));
+    final seconds = twoDigits(duration.inSeconds.remainder(60));
+    if (duration.inHours > 0) {
+      return '${twoDigits(duration.inHours)}:$minutes:$seconds';
     }
-    return '${twoDigits(minutes)}:${twoDigits(seconds)}';
+    return '$minutes:$seconds';
+  }
+
+  void _togglePlayPause() {
+    if (_videoPlayerController != null) {
+      if (_videoPlayerController!.value.isPlaying) {
+        _videoPlayerController!.pause();
+      } else {
+        _videoPlayerController!.play();
+      }
+      setState(() {});
+      _showControlsTemporarily();
+    }
+  }
+
+  void _changeVolume(double delta) {
+    if (_videoPlayerController != null) {
+      final currentVolume = _videoPlayerController!.value.volume;
+      final newVolume = (currentVolume + delta).clamp(0.0, 1.0);
+      _videoPlayerController!.setVolume(newVolume);
+      _showControlsTemporarily();
+      
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Âm lượng: ${(newVolume * 100).toInt()}%'),
+          duration: const Duration(seconds: 1),
+          behavior: SnackBarBehavior.floating,
+          width: 150,
+        ),
+      );
+    }
+  }
+
+  void _showControlsTemporarily() {
+    setState(() {
+      _showControls = true;
+    });
+    _startHideControlsTimer();
+  }
+
+  Future<void> _toggleFullScreen() async {
+    if (!kIsWeb) {
+      await _windowService.toggleFullScreen();
+      setState(() {});
+    }
+  }
+
+  void _setPlaybackSpeed(double speed) {
+    if (_videoPlayerController != null) {
+      _videoPlayerController!.setPlaybackSpeed(speed);
+      final settings = Provider.of<AppSettings>(context, listen: false);
+      settings.playbackSpeed = speed;
+      final volume = (1 / speed).clamp(0.3, 1.0);
+      _videoPlayerController!.setVolume(volume);
+      _startHideControlsTimer();
+    }
   }
 
   Future<void> _updatePreview(double position) async {
@@ -297,7 +491,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _focusNode.dispose();
     _controlsHideTimer?.cancel();
+    _hudTimer?.cancel();
+    _boostKeyTimer?.cancel();
+    _wheelDebounceTimer?.cancel();
     _videoPlayerController?.dispose();
     _chewieController?.dispose();
     if (_videoPlayerController != null) {
@@ -321,26 +519,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 tooltip: 'Trước đó',
                 onPressed: _hasPrev ? _playPrev : null,
               ),
-            // Nút Always on top
-            IconButton(
-              icon: Icon(
-                Icons.pin_drop,
-                color: _windowService.isAlwaysOnTop ? Colors.amber : null,
+            if (!kIsWeb) ...[
+              // Nút Always on top
+              IconButton(
+                icon: Icon(
+                  Icons.pin_drop,
+                  color: _windowService.isAlwaysOnTop ? Colors.amber : null,
+                ),
+                tooltip: 'Luôn hiển thị trên cùng',
+                onPressed: () async {
+                  await _windowService.toggleAlwaysOnTop();
+                  setState(() {}); // Cập nhật UI
+                },
               ),
-              tooltip: 'Luôn hiển thị trên cùng',
-              onPressed: () async {
-                await _windowService.toggleAlwaysOnTop();
-                setState(() {}); // Cập nhật UI
-              },
-            ),
-            // Nút toàn màn hình
-            IconButton(
-              icon: const Icon(Icons.fullscreen),
-              tooltip: 'Toàn màn hình',
-              onPressed: () async {
-                await _windowService.toggleFullScreen();
-              },
-            ),
+              // Nút toàn màn hình
+              IconButton(
+                icon: const Icon(Icons.fullscreen),
+                tooltip: 'Toàn màn hình',
+                onPressed: () async {
+                  await _windowService.toggleFullScreen();
+                },
+              ),
+            ],
             if (_playlist != null)
               IconButton(
                 icon: const Icon(Icons.skip_next),
@@ -358,18 +558,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
         appBar: AppBar(
           title: Text(_currentMedia.name),
           actions: [
-            // Nút Always on top
-            IconButton(
-              icon: Icon(
-                Icons.pin_drop,
-                color: _windowService.isAlwaysOnTop ? Colors.amber : null,
+            if (!kIsWeb) ...[
+              // Nút Always on top
+              IconButton(
+                icon: Icon(
+                  Icons.pin_drop,
+                  color: _windowService.isAlwaysOnTop ? Colors.amber : null,
+                ),
+                tooltip: 'Luôn hiển thị trên cùng',
+                onPressed: () async {
+                  await _windowService.toggleAlwaysOnTop();
+                  setState(() {}); // Cập nhật UI
+                },
               ),
-              tooltip: 'Luôn hiển thị trên cùng',
-              onPressed: () async {
-                await _windowService.toggleAlwaysOnTop();
-                setState(() {}); // Cập nhật UI
-              },
-            ),
+            ],
           ],
         ),
         body: const Center(child: CircularProgressIndicator()),
@@ -382,10 +584,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
           title: Text(_currentMedia.name),
         ),
         body: Center(
-          child: Image.file(
-            File(_currentMedia.path),
-            fit: BoxFit.contain,
-          ),
+          child: kIsWeb
+              ? Image.network(
+                  _currentMedia.path,
+                  fit: BoxFit.contain,
+                )
+              : Image.file(
+                  File(_currentMedia.path),
+                  fit: BoxFit.contain,
+                ),
         ),
       );
     }
@@ -401,7 +608,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     tooltip: 'Trước đó',
                     onPressed: _hasPrev ? _playPrev : null,
                   ),
-                if (Platform.isAndroid && _currentMedia.isVideo)
+                if (!kIsWeb && Platform.isAndroid && _currentMedia.isVideo)
                   IconButton(
                     icon: const Icon(Icons.picture_in_picture_alt),
                     tooltip: 'PiP',
@@ -428,7 +635,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     onPressed: () {
                       showModalBottomSheet(
                         context: context,
-                        builder: (context) => const SubtitleControl(),
+                        builder: (context) => SubtitleControl(
+                          onSubtitleSelected: (subtitleName, subtitleContent) async {
+                            await _subtitleService.loadSubtitleFromString(subtitleName, subtitleContent);
+                            setState(() {
+                              _currentMedia.subtitlePath = subtitleName;
+                            });
+                          },
+                        ),
                       );
                     },
                   ),
@@ -441,19 +655,101 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ],
             )
           : null,
-      body: GestureDetector(
-        onTap: _toggleControls,
-        onDoubleTap: () {
-          _skipForward(const Duration(seconds: 10));
-        },
-        child: Stack(
-          children: [
-            Center(
-              child: AspectRatio(
-                aspectRatio: _videoPlayerController!.value.aspectRatio,
-                child: Chewie(controller: _chewieController!),
+      body: LayoutBuilder(
+        builder: (context, constraints) => Listener(
+          onPointerSignal: (pointerSignal) {
+            if (pointerSignal is PointerScrollEvent) {
+              _handlePointerScroll(pointerSignal, constraints);
+            }
+          },
+          child: KeyboardListener(
+            focusNode: _focusNode,
+            autofocus: true,
+            onKeyEvent: (KeyEvent event) {
+              final isAlt = HardwareKeyboard.instance.isAltPressed;
+
+              if (event is KeyDownEvent) {
+                final key = event.logicalKey;
+                if (key == LogicalKeyboardKey.space) {
+                  _togglePlayPause();
+                } else if (key == LogicalKeyboardKey.period) {
+                  _stepFrame(true);
+                } else if (key == LogicalKeyboardKey.comma) {
+                  _stepFrame(false);
+                } else if (key == LogicalKeyboardKey.bracketLeft) {
+                  if (isAlt) {
+                    setState(() {
+                      _subtitleDelayMs -= 100;
+                    });
+                    final sign = _subtitleDelayMs > 0 ? "+" : "";
+                    _showHud('💬 Subtitle: $sign${_subtitleDelayMs}ms');
+                  } else {
+                    _setLoopA();
+                  }
+                } else if (key == LogicalKeyboardKey.bracketRight) {
+                  if (isAlt) {
+                    setState(() {
+                      _subtitleDelayMs += 100;
+                    });
+                    final sign = _subtitleDelayMs > 0 ? "+" : "";
+                    _showHud('💬 Subtitle: $sign${_subtitleDelayMs}ms');
+                  } else {
+                    _setLoopB();
+                  }
+                } else if (key == LogicalKeyboardKey.backslash) {
+                  _clearLoop();
+                } else if (key == LogicalKeyboardKey.keyL) {
+                  if (!_isHoldingL) {
+                    _isHoldingL = true;
+                    _boostKeyTimer?.cancel();
+                    _boostKeyTimer = Timer(const Duration(milliseconds: 250), () {
+                      if (_isHoldingL && _videoPlayerController != null) {
+                        _preBoostSpeed = _videoPlayerController!.value.playbackSpeed;
+                        _setPlaybackSpeed(2.5);
+                        _isSpeedBoosted = true;
+                        _showHud('⚡ 2.5x Boost', timeout: const Duration(seconds: 3));
+                      }
+                    });
+                  }
+                } else if (key == LogicalKeyboardKey.arrowLeft) {
+                  _skipBackward(const Duration(seconds: 10));
+                } else if (key == LogicalKeyboardKey.arrowRight) {
+                  _skipForward(const Duration(seconds: 10));
+                } else if (key == LogicalKeyboardKey.arrowUp) {
+                  _changeVolume(0.05);
+                } else if (key == LogicalKeyboardKey.arrowDown) {
+                  _changeVolume(-0.05);
+                } else if (key == LogicalKeyboardKey.keyF) {
+                  _toggleFullScreen();
+                }
+              } else if (event is KeyUpEvent) {
+                if (event.logicalKey == LogicalKeyboardKey.keyL) {
+                  _isHoldingL = false;
+                  _boostKeyTimer?.cancel();
+                  if (_isSpeedBoosted && _videoPlayerController != null) {
+                    _setPlaybackSpeed(_preBoostSpeed);
+                    _isSpeedBoosted = false;
+                    _showHud('Tốc độ: ${_preBoostSpeed.toStringAsFixed(2)}x');
+                  }
+                }
+              }
+            },
+        child: GestureDetector(
+          onTap: () {
+            _focusNode.requestFocus();
+            _toggleControls();
+          },
+          onDoubleTap: () {
+            _skipForward(const Duration(seconds: 10));
+          },
+          child: Stack(
+            children: [
+              Center(
+                child: AspectRatio(
+                  aspectRatio: _videoPlayerController!.value.aspectRatio,
+                  child: Chewie(controller: _chewieController!),
+                ),
               ),
-            ),
             if (_showPreview && _thumbnailBytes != null)
               LayoutBuilder(
                 builder: (context, constraints) {
@@ -733,9 +1029,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
               ),
+            // Floating Desktop HUD Message
+            if (_hudMessage != null)
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.8),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                  child: Text(
+                    _hudMessage!,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
-    );
+    ),
+  ),
+),
+);
   }
 }
