@@ -15,6 +15,9 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.memeplayer.R
 import com.example.memeplayer.adapters.PlaylistAdapter
 import com.example.memeplayer.adapters.VideoAdapter
+import com.example.memeplayer.core_lib.media.VideoDeleteFlowController
+import com.example.memeplayer.core_lib.media.VideoDeleteTarget
+import com.example.memeplayer.core_lib.media.VideoDeletionHelper
 import com.example.memeplayer.core_lib.playlist.PlaylistRepository
 import com.example.memeplayer.core_lib.playlist.PlaylistSummary
 import com.example.memeplayer.library.LibraryPlaylistActionHelper
@@ -33,6 +36,7 @@ import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class LibraryFragment : Fragment() {
     private lateinit var recyclerPlaylists: RecyclerView
@@ -50,8 +54,17 @@ class LibraryFragment : Fragment() {
     private lateinit var playlistRepository: PlaylistRepository
     private lateinit var playlistBackupManager: LibraryPlaylistBackupManager
     private lateinit var videoScanner: LibraryVideoScanner
+    private lateinit var deleteFlowController: VideoDeleteFlowController
+    private val deleteConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (::deleteFlowController.isInitialized) {
+            deleteFlowController.onConsentResult(result.resultCode)
+        }
+    }
     private val allVideoList = ArrayList<Video>()
     private var availableTags: List<String> = emptyList()
+    private var lastSeenDeletionRevision: Long = 0L
     private var selectedTag: String? = null
     private var selectedTagVideoUris: Set<String> = emptySet()
     private var selectedTimeFilter: LibraryVideoTimeFilter = LibraryVideoTimeFilter.ALL
@@ -87,6 +100,18 @@ class LibraryFragment : Fragment() {
         playlistRepository = PlaylistRepository.getInstance(requireContext())
         playlistBackupManager = LibraryPlaylistBackupManager(requireContext().contentResolver, playlistRepository)
         videoScanner = LibraryVideoScanner(requireContext().contentResolver)
+        deleteFlowController = VideoDeleteFlowController(
+            context = requireContext(),
+            scope = viewLifecycleOwner.lifecycleScope,
+            consentLauncher = deleteConsentLauncher,
+            onDeleted = {
+                lastSeenDeletionRevision = VideoDeletionHelper.getDeletionRevision()
+                loadAllVideos()
+                refreshLibraryFilters()
+            }
+        )
+        deleteFlowController.restoreState(savedInstanceState)
+        lastSeenDeletionRevision = VideoDeletionHelper.getDeletionRevision()
 
         playlistAdapter = PlaylistAdapter(
             onPlaylistClick = { summary -> openPlaylist(summary) },
@@ -109,7 +134,16 @@ class LibraryFragment : Fragment() {
                     fragment = this,
                     video = video,
                     playlistRepository = playlistRepository,
-                    onLibraryDataChanged = ::refreshLibraryFilters
+                    onLibraryDataChanged = ::refreshLibraryFilters,
+                    onDeleteVideo = { target ->
+                        deleteFlowController.confirmAndDelete(
+                            VideoDeleteTarget(
+                                uri = target.uri,
+                                file = target.path.takeIf { it.isNotBlank() }?.let(::File),
+                                displayName = target.name
+                            )
+                        )
+                    }
                 )
             }
         )
@@ -136,6 +170,23 @@ class LibraryFragment : Fragment() {
         loadAllVideos()
         refreshLibraryFilters()
         return view
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::deleteFlowController.isInitialized) {
+            deleteFlowController.saveState(outState)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val rev = VideoDeletionHelper.getDeletionRevision()
+        if (rev != lastSeenDeletionRevision) {
+            lastSeenDeletionRevision = rev
+            loadAllVideos()
+            refreshLibraryFilters()
+        }
     }
 
     fun loadAllVideos() {

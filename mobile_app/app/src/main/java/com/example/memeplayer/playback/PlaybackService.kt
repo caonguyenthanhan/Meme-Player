@@ -22,6 +22,7 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.example.memeplayer.R
 import com.example.memeplayer.VideoPlayerActivity
+import com.example.memeplayer.core_lib.playback.PlaybackModePreferences
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -33,6 +34,7 @@ data class BackgroundPlaybackSnapshot(
     val positionMs: Long,
     val playbackSpeed: Float,
     val playWhenReady: Boolean,
+    val preservePitch: Boolean = true,
     val playlistUriStrings: List<String> = emptyList(),
     val playlistTitles: List<String> = emptyList(),
     val playlistCurrentIndex: Int = 0
@@ -178,6 +180,7 @@ class PlaybackService : MediaSessionService() {
         val positionMs       = intent.getLongExtra(EXTRA_POSITION_MS, 0L)
         val playbackSpeed    = intent.getFloatExtra(EXTRA_PLAYBACK_SPEED, 1.0f)
         val playWhenReady    = intent.getBooleanExtra(EXTRA_PLAY_WHEN_READY, true)
+        val preservePitch    = intent.getBooleanExtra(EXTRA_PRESERVE_PITCH, true)
         val playlistUris     = intent.getStringArrayListExtra(EXTRA_PLAYLIST_URIS)?.toList()
             ?: listOf(uriString)
         val playlistTitles   = intent.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES)?.toList()
@@ -197,10 +200,12 @@ class PlaybackService : MediaSessionService() {
                 .build()
         }
 
+        val clampedSpeed = playbackSpeed.coerceIn(0.5f, 16.0f)
+        val resolvedPitch = PlaybackModePreferences.resolvePlaybackPitch(clampedSpeed, preservePitch)
         player?.apply {
             setMediaItems(mediaItems, currentIndex, positionMs.coerceAtLeast(0L))
             prepare()
-            playbackParameters = PlaybackParameters(playbackSpeed.coerceIn(0.5f, 16.0f), 1.0f)
+            playbackParameters = PlaybackParameters(clampedSpeed, resolvedPitch)
             this.playWhenReady = playWhenReady
             if (playWhenReady) play() else pause()
         }
@@ -211,6 +216,7 @@ class PlaybackService : MediaSessionService() {
             positionMs           = positionMs,
             playbackSpeed        = playbackSpeed,
             playWhenReady        = playWhenReady,
+            preservePitch        = preservePitch,
             playlistUriStrings   = playlistUris,
             playlistTitles       = playlistTitles,
             playlistCurrentIndex = currentIndex
@@ -239,6 +245,7 @@ class PlaybackService : MediaSessionService() {
             positionMs           = currentPlayer.currentPosition,
             playbackSpeed        = currentPlayer.playbackParameters.speed,
             playWhenReady        = currentPlayer.playWhenReady,
+            preservePitch        = prev?.preservePitch ?: true,
             playlistUriStrings   = prev?.playlistUriStrings.orEmpty(),
             playlistTitles       = prev?.playlistTitles.orEmpty(),
             playlistCurrentIndex = currentPlayer.currentMediaItemIndex
@@ -261,6 +268,7 @@ class PlaybackService : MediaSessionService() {
         private const val EXTRA_POSITION_MS     = "extra_position_ms"
         private const val EXTRA_PLAYBACK_SPEED  = "extra_playback_speed"
         private const val EXTRA_PLAY_WHEN_READY = "extra_play_when_ready"
+        private const val EXTRA_PRESERVE_PITCH  = "extra_preserve_pitch"
         private const val EXTRA_PLAYLIST_URIS   = "extra_playlist_uris"
         private const val EXTRA_PLAYLIST_TITLES = "extra_playlist_titles"
         private const val EXTRA_PLAYLIST_INDEX  = "extra_playlist_index"
@@ -276,6 +284,7 @@ class PlaybackService : MediaSessionService() {
                 putExtra(EXTRA_POSITION_MS, snapshot.positionMs)
                 putExtra(EXTRA_PLAYBACK_SPEED, snapshot.playbackSpeed)
                 putExtra(EXTRA_PLAY_WHEN_READY, snapshot.playWhenReady)
+                putExtra(EXTRA_PRESERVE_PITCH, snapshot.preservePitch)
                 putStringArrayListExtra(EXTRA_PLAYLIST_URIS, ArrayList(snapshot.playlistUriStrings))
                 putStringArrayListExtra(EXTRA_PLAYLIST_TITLES, ArrayList(snapshot.playlistTitles))
                 putExtra(EXTRA_PLAYLIST_INDEX, snapshot.playlistCurrentIndex)
@@ -286,6 +295,38 @@ class PlaybackService : MediaSessionService() {
                 action = ACTION_STOP_BACKGROUND_PLAYBACK
             }
 
+        fun requestStop(context: Context) {
+            val hadSnapshot = latestSnapshot != null
+            latestSnapshot = null
+            if (hadSnapshot) {
+                runCatching { context.startService(buildStopIntent(context)) }
+            }
+            runCatching { context.stopService(Intent(context, PlaybackService::class.java)) }
+        }
+
+        fun matchesAnyUri(candidateKeys: Collection<String>): Boolean {
+            val snap = latestSnapshot ?: return false
+            if (candidateKeys.isEmpty()) return false
+            val activeKeys = buildSet {
+                add(snap.uriString)
+                val parsed = runCatching { Uri.parse(snap.uriString) }.getOrNull()
+                if (parsed?.scheme.equals("file", ignoreCase = true)) {
+                    parsed?.path?.let { path ->
+                        add(path)
+                        add("file://$path")
+                    }
+                } else if (snap.uriString.startsWith("/")) {
+                    add("file://${snap.uriString}")
+                    add(Uri.fromFile(java.io.File(snap.uriString)).toString())
+                }
+            }
+            return candidateKeys.any { it in activeKeys }
+        }
+
         fun getLatestSnapshot(): BackgroundPlaybackSnapshot? = latestSnapshot
+
+        internal fun setLatestSnapshotForTest(snapshot: BackgroundPlaybackSnapshot?) {
+            latestSnapshot = snapshot
+        }
     }
 }

@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -13,7 +14,8 @@ import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 
 class VideoFileAdapter(
-    private val onItemClick: (FileItem) -> Unit
+    private val onItemClick: (FileItem) -> Unit,
+    private val onVideoActionClick: ((FileItem) -> Unit)? = null
 ) : RecyclerView.Adapter<VideoFileAdapter.ViewHolder>() {
 
     private var items = listOf<FileItem>()
@@ -53,6 +55,7 @@ class VideoFileAdapter(
         private val nameTextView: TextView = itemView.findViewById(R.id.nameTextView)
         private val sizeTextView: TextView = itemView.findViewById(R.id.sizeTextView)
         private val durationTextView: TextView = itemView.findViewById(R.id.durationTextView)
+        private val moreButton: ImageButton? = itemView.findViewById(R.id.btn_file_more)
 
         fun bind(item: FileItem) {
             nameTextView.text = item.displayName
@@ -64,6 +67,7 @@ class VideoFileAdapter(
                     iconImageView.setImageResource(R.drawable.ic_arrow_back)
                     iconImageView.imageTintList = defaultIconTint()
                     sizeTextView.text = item.secondaryText.ifBlank { "Quay lại" }
+                    moreButton?.visibility = View.GONE
                     if (item.metaText.isBlank()) {
                         durationTextView.visibility = View.GONE
                     } else {
@@ -75,6 +79,7 @@ class VideoFileAdapter(
                     iconImageView.setImageResource(R.drawable.ic_folder)
                     iconImageView.imageTintList = defaultIconTint()
                     sizeTextView.text = item.secondaryText.ifBlank { "Thư mục" }
+                    moreButton?.visibility = View.GONE
                     if (item.metaText.isBlank()) {
                         durationTextView.visibility = View.GONE
                     } else {
@@ -92,11 +97,27 @@ class VideoFileAdapter(
                     sizeTextView.text = item.secondaryText.ifBlank { item.file?.length()?.let(::formatFileSize).orEmpty() }
                     durationTextView.text = item.metaText.ifBlank { "Video" }
                     durationTextView.visibility = View.VISIBLE
+                    moreButton?.visibility = if (onVideoActionClick != null && item.kind == FileItemKind.VideoFile) {
+                        View.VISIBLE
+                    } else {
+                        View.GONE
+                    }
+                    moreButton?.setOnClickListener {
+                        onVideoActionClick?.invoke(item)
+                    }
                 }
             }
             
             itemView.setOnClickListener {
                 onItemClick(item)
+            }
+            itemView.setOnLongClickListener {
+                if (item.kind == FileItemKind.VideoFile && onVideoActionClick != null) {
+                    onVideoActionClick.invoke(item)
+                    true
+                } else {
+                    false
+                }
             }
         }
 

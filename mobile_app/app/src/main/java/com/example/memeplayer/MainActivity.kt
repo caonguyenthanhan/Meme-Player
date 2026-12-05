@@ -22,6 +22,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import com.example.memeplayer.core_lib.update.AppUpdateDialogHelper
 import com.example.memeplayer.fragments.HomeFragment
 import com.example.memeplayer.fragments.LibraryFragment
 import com.example.memeplayer.fragments.SettingsFragment
@@ -46,6 +48,15 @@ class MainActivity : AppCompatActivity() {
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Notification permission is optional; no action needed on denial */ }
+
+    private lateinit var appUpdateDialogHelper: AppUpdateDialogHelper
+    private val installApkPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (::appUpdateDialogHelper.isInitialized) {
+            appUpdateDialogHelper.onInstallPermissionResult()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,6 +90,17 @@ class MainActivity : AppCompatActivity() {
         // Kiểm tra và xin quyền file khi khởi động
         checkAndRequestStoragePermissions()
         requestNotificationPermissionIfNeeded()
+
+        appUpdateDialogHelper = AppUpdateDialogHelper(
+            context = this,
+            scope = lifecycleScope,
+            installPermissionLauncher = installApkPermissionLauncher,
+            isUiAlive = { !isFinishing && !isDestroyed },
+            lifecycle = lifecycle
+        )
+        if (savedInstanceState == null) {
+            appUpdateDialogHelper.checkInBackground(force = false, showNoUpdateFeedback = false)
+        }
     }
 
     private fun loadFragment(fragment: Fragment): Boolean {
@@ -236,9 +258,25 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()) {
+        if (hasStorageOrMediaPermission()) {
             loadVideosFromStorage()
         }
         tryDispatchHomeRefresh()
+    }
+
+    private fun hasStorageOrMediaPermission(): Boolean {
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                Environment.isExternalStorageManager() ||
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                Environment.isExternalStorageManager() ||
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+            }
+            else -> {
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+            }
+        }
     }
 }

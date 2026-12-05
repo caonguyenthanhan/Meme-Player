@@ -83,6 +83,18 @@
             android:textSize="11sp"
             android:visibility="gone" />
 
+        <ImageButton
+            android:id="@+id/btn_file_more"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/library_video_more_actions"
+            android:padding="6dp"
+            android:src="@drawable/ic_more_vert"
+            android:visibility="gone"
+            app:tint="@color/on_surface_variant" />
+
     </LinearLayout>
 
 </androidx.cardview.widget.CardView>

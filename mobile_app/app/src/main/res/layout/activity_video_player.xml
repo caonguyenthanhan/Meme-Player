@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.example.memeplayer.player.PlayerGestureRootLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/player_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#000000">
@@ -29,6 +30,13 @@
         android:layout_height="match_parent"
         android:scaleType="fitCenter"
         android:visibility="gone" />
+
+    <!-- Full-screen unscaled gesture surface -->
+    <View
+        android:id="@+id/player_gesture_layer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@android:color/transparent" />
 
     <!-- Gesture Hint: Brightness (left) -->
     <LinearLayout
@@ -228,6 +236,16 @@
                     android:text="1080p" />
 
             </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btn_pin_controls"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/player_pin_controls"
+                android:padding="12dp"
+                android:src="@drawable/ic_pin_off"
+                app:tint="@color/on_surface" />
 
             <ImageButton
                 android:id="@+id/btn_playlist"
@@ -651,4 +669,4 @@
         </LinearLayout>
     </LinearLayout>
 
-</FrameLayout>
+</com.example.memeplayer.player.PlayerGestureRootLayout>

@@ -22,6 +22,7 @@ import com.example.memeplayer.PlaybackHistoryService
 import com.example.memeplayer.VideoPlayerActivity
 import com.example.memeplayer.R
 import com.example.memeplayer.adapters.VideoAdapter
+import com.example.memeplayer.core_lib.media.VideoDeletionHelper
 import com.example.memeplayer.core_lib.streaming.StreamHistoryService
 import com.example.memeplayer.core_lib.streaming.StreamUrlValidator
 import com.example.memeplayer.models.Video
@@ -52,6 +53,7 @@ class HomeFragment : Fragment() {
 
     private val recentVideoList = ArrayList<Video>()
     private val allVideoList = ArrayList<Video>()
+    private var lastSeenDeletionRevision: Long = 0L
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?,
@@ -115,6 +117,7 @@ class HomeFragment : Fragment() {
             true
         }
 
+        lastSeenDeletionRevision = VideoDeletionHelper.getDeletionRevision()
         loadRecentVideos()
 
         return view
@@ -127,8 +130,12 @@ class HomeFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        val rev = VideoDeletionHelper.getDeletionRevision()
+        val revisionChanged = rev != lastSeenDeletionRevision
+        lastSeenDeletionRevision = rev
         val shouldRefresh = (activity as? MainActivity)?.consumePendingHomeRefresh() == true
-        if (shouldRefresh) {
+        if (shouldRefresh || revisionChanged) {
+            loadRecentVideos()
             loadAllVideos()
         }
     }
@@ -141,9 +148,11 @@ class HomeFragment : Fragment() {
             val recentHistory = historyService.getHistory().take(10)
 
             val loaded = mutableListOf<Video>()
+            val ctx = requireContext()
             for (history in recentHistory) {
                 try {
                     val uri = Uri.parse(history.uri)
+                    if (!VideoDeletionHelper.doesLocalVideoExist(ctx, uri)) continue
                     loaded.add(
                         Video(
                             name = history.fileName,

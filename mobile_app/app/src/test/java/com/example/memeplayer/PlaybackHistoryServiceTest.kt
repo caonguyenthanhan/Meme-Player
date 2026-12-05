@@ -123,4 +123,20 @@ class PlaybackHistoryServiceTest {
         val history = service.getHistory()
         assertEquals(0, history.size)
     }
+
+    @Test
+    fun removeHistoryEntry_removesMatchingJsonAndPositionKeyOnly() {
+        val uri1 = Uri.parse("file:///vid1.mp4")
+        val uri2 = Uri.parse("file:///vid2.mp4")
+        service.savePlaybackPosition(uri1, "vid1.mp4", 1200L, 5000L)
+        service.savePlaybackPosition(uri2, "vid2.mp4", 2400L, 6000L)
+
+        service.removeHistoryEntry(uri1)
+
+        assertEquals(0L, service.getPlaybackPosition(uri1))
+        assertEquals(2400L, service.getPlaybackPosition(uri2))
+        val history = service.getHistory()
+        assertEquals(1, history.size)
+        assertEquals("file:///vid2.mp4", history.single().uri)
+    }
 }

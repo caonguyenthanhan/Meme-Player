@@ -22,6 +22,12 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_items WHERE playlistId = :playlistId")
     suspend fun deletePlaylistItems(playlistId: String)
 
+    @Query("DELETE FROM playlist_items WHERE videoUri = :videoUri")
+    suspend fun deletePlaylistItemsByVideoUri(videoUri: String)
+
+    @Query("DELETE FROM playlist_items WHERE videoUri = :target OR filePath = :target")
+    suspend fun deletePlaylistItemsByUriOrPath(target: String)
+
     @Query("DELETE FROM video_tags WHERE videoUri = :videoUri")
     suspend fun deleteVideoTags(videoUri: String)
 
@@ -122,4 +128,7 @@ interface PlaylistDao {
 
     @Query("SELECT DISTINCT playlistId FROM playlist_items WHERE videoUri = :videoUri")
     suspend fun getPlaylistIdsByVideoUri(videoUri: String): List<String>
+
+    @Query("SELECT DISTINCT playlistId FROM playlist_items WHERE videoUri = :target OR filePath = :target")
+    suspend fun getPlaylistIdsByUriOrPath(target: String): List<String>
 }

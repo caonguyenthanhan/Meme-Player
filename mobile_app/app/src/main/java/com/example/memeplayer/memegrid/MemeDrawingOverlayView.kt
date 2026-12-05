@@ -145,6 +145,9 @@ class MemeDrawingOverlayView @JvmOverloads constructor(
      * Renders all annotations onto the base bitmap proportionally, producing a high-resolution annotated bitmap.
      */
     fun renderToBitmap(baseBitmap: Bitmap): Bitmap {
+        if (baseBitmap.isRecycled) {
+            return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        }
         val output = baseBitmap.copy(Bitmap.Config.ARGB_8888, true)
         if (width <= 0 || height <= 0 || annotations.isEmpty()) {
             return output

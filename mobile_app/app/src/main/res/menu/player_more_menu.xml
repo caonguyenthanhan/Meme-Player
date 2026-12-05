@@ -33,4 +33,7 @@
     <item
         android:id="@+id/action_pip"
         android:title="Picture in Picture" />
+    <item
+        android:id="@+id/action_delete_video"
+        android:title="Delete Video" />
 </menu>

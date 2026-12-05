@@ -71,6 +71,30 @@ class PlaybackHistoryService(private val context: Context) {
         prefs.edit().putString(HISTORY_KEY, json).apply()
     }
     
+    fun removeHistoryEntry(uri: Uri) {
+        val keys = buildCandidateUriKeys(uri)
+        val editor = prefs.edit()
+        keys.forEach { editor.remove("position_$it") }
+        val history = getHistory().toMutableList()
+        if (history.removeAll { it.uri in keys }) {
+            editor.putString(HISTORY_KEY, gson.toJson(history))
+        }
+        editor.apply()
+    }
+
+    private fun buildCandidateUriKeys(uri: Uri): Set<String> {
+        val keys = linkedSetOf(uri.toString())
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            uri.path?.takeIf { it.isNotBlank() }?.let { path ->
+                keys.add(path)
+                keys.add(Uri.fromFile(java.io.File(path)).toString())
+            }
+        } else if (uri.scheme.isNullOrBlank() && uri.toString().startsWith("/")) {
+            keys.add(Uri.fromFile(java.io.File(uri.toString())).toString())
+        }
+        return keys
+    }
+
     fun clearHistory() {
         val editor = prefs.edit()
         editor.remove(HISTORY_KEY)

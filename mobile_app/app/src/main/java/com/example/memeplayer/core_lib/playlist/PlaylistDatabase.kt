@@ -85,5 +85,12 @@ abstract class PlaylistDatabase : RoomDatabase() {
                     .also { instance = it }
             }
         }
+
+        internal fun resetInstanceForTest() {
+            synchronized(this) {
+                instance?.close()
+                instance = null
+            }
+        }
     }
 }

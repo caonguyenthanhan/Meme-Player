@@ -28,8 +28,6 @@ import android.content.Intent
 import androidx.activity.result.contract.ActivityResultContracts
 import android.database.Cursor
 import android.provider.MediaStore
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.util.Locale
 import android.view.View
 import android.view.ViewGroup
@@ -88,13 +86,17 @@ import com.example.memeplayer.core_lib.playlist.PlayerPlaylistEntry
 import com.example.memeplayer.core_lib.playlist.PlayerPlaylistResolver
 import com.example.memeplayer.core_lib.playlist.PlayerPlaylistSession
 import com.example.memeplayer.core_lib.playback.PlaybackModePreferences
+import com.example.memeplayer.core_lib.media.VideoDeleteFlowController
+import com.example.memeplayer.core_lib.media.VideoDeleteTarget
 import com.example.memeplayer.playback.BackgroundPlaybackSnapshot
 import com.example.memeplayer.playback.PlaybackService
+import com.example.memeplayer.player.PlayerGestureRootLayout
 import com.example.memeplayer.player.PlaybackSpeedBottomSheetController
 import com.example.memeplayer.core_lib.streaming.StreamCacheFactory
 import com.example.memeplayer.core_lib.streaming.StreamHistoryService
 import com.example.memeplayer.core_lib.streaming.StreamUrlValidator
 import com.example.memeplayer.core_lib.subtitle.StrokeSubtitleTextView
+import com.example.memeplayer.core_lib.subtitle.SubtitleFileLoader
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -149,14 +151,40 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var playlistAutoplayEnabled: Boolean = true
     private lateinit var playerQueueAdapter: PlayerQueueAdapter
     private lateinit var playbackSpeedController: PlaybackSpeedBottomSheetController
+    private lateinit var btnPinControls: ImageButton
     private lateinit var screenLockOverlay: View
     private lateinit var screenLockButton: ImageButton
     private lateinit var screenLockHint: TextView
     private var shouldResumePlaybackOnSwitch: Boolean = true
     private var isScreenLocked: Boolean = false
+    private var isControlsPinned: Boolean = false
+    private var preservePitchEnabled: Boolean = true
+    private var isGifMode: Boolean = false
+    private var isPlaybackPipelineInitialized: Boolean = false
+    private var subtitleLoopRunnable: Runnable? = null
+    private var timelineUpdateRunnable: Runnable? = null
     private var lastScreenLockTapAt: Long = 0L
     private var audioOnlyModeEnabled: Boolean = false
     private var pendingRestorePositionMs: Long? = null
+    private var playlistResolveJob: kotlinx.coroutines.Job? = null
+    private var subtitleLoadJob: kotlinx.coroutines.Job? = null
+    private var currentAnnotationDialog: android.app.Dialog? = null
+    private var isDeleteConsentPending: Boolean = false
+    private var wasMultiTouch: Boolean = false
+    private lateinit var deleteFlowController: VideoDeleteFlowController
+    private val deleteConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (::deleteFlowController.isInitialized) {
+            deleteFlowController.onConsentResult(result.resultCode)
+        }
+    }
+    private val hideBrightnessRunnable = Runnable {
+        findViewById<View>(R.id.brightness_indicator)?.visibility = View.GONE
+    }
+    private val hideVolumeRunnable = Runnable {
+        findViewById<View>(R.id.volume_indicator)?.visibility = View.GONE
+    }
     
     // Feature Infrastructure & State
     private var playerHudHelper: PlayerHudHelper? = null
@@ -181,7 +209,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             val p = player
             if (p != null) {
                 originalPlaybackSpeed = p.playbackParameters.speed
-                p.setPlaybackSpeed(2.5f)
+                applyPlaybackParameters(2.5f, p)
                 isSpeedBoosted = true
                 playerHudHelper?.show("⚡ 2.5x Boost", 3000L)
             }
@@ -245,11 +273,12 @@ class VideoPlayerActivity : AppCompatActivity() {
                                     finish()
                                     return@setPositiveButton
                                 }
-                                val playIntent = Intent(this@VideoPlayerActivity, VideoPlayerActivity::class.java)
-                                playIntent.action = Intent.ACTION_VIEW
-                                playIntent.data = uri
-                                startActivity(playIntent)
-                                finish()
+                                val playIntent = Intent(this@VideoPlayerActivity, VideoPlayerActivity::class.java).apply {
+                                    this.action = Intent.ACTION_VIEW
+                                    this.data = uri
+                                }
+                                setIntent(playIntent)
+                                recreate()
                             }
                             .setNeutralButton("Lưu vào Meme Player") { _, _ ->
                                 saveSharedLink(candidate)
@@ -276,17 +305,14 @@ class VideoPlayerActivity : AppCompatActivity() {
                     finish()
                 }
                 return
-            } else if (type.startsWith("video/") || type.startsWith("audio/") || type == "image/gif") {
-                val streamUri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-                if (streamUri != null) {
-                    data = streamUri
-                } else {
-                    val clip = intent.clipData
-                    if (clip != null && clip.itemCount > 0) {
-                        data = clip.getItemAt(0).uri
-                    }
-                }
+            } else {
+                data = extractIncomingMediaUri(intent)
             }
+        }
+
+        val coldRestoreSnapshot = if (data == null) PlaybackService.getLatestSnapshot() else null
+        if (data == null && coldRestoreSnapshot != null) {
+            data = Uri.parse(coldRestoreSnapshot.uriString)
         }
 
         if (data == null) {
@@ -317,9 +343,25 @@ class VideoPlayerActivity : AppCompatActivity() {
         defaultSubtitlePrefsService = DefaultSubtitlePreferencesService(this)
         playbackModePreferences = PlaybackModePreferences(this)
         audioOnlyModeEnabled = playbackModePreferences.isAudioOnlyEnabled()
+        isControlsPinned = playbackModePreferences.isControlsPinned()
+        preservePitchEnabled = playbackModePreferences.isPreservePitchEnabled()
+        deleteFlowController = VideoDeleteFlowController(
+            context = this,
+            scope = lifecycleScope,
+            consentLauncher = deleteConsentLauncher,
+            onDeleted = { target ->
+                isDeleteConsentPending = false
+                handleCurrentVideoDeleted(target)
+            },
+            onCancelled = {
+                isDeleteConsentPending = false
+            }
+        )
+        deleteFlowController.restoreState(savedInstanceState)
         playlistAutoplayEnabled = loadPlaylistAutoplayPreference()
         currentVideoUri = data
-        currentVideoName = data.lastPathSegment?.substringAfterLast('/') ?: "Video"
+        currentVideoName = coldRestoreSnapshot?.title?.takeIf { it.isNotBlank() }
+            ?: (data.lastPathSegment?.substringAfterLast('/') ?: "Video")
         if (StreamUrlValidator.isNetworkUri(data)) {
             val validation = StreamUrlValidator.validate(data.toString())
             if (!validation.isValid) {
@@ -341,17 +383,47 @@ class VideoPlayerActivity : AppCompatActivity() {
             true
         }
 
+        if (coldRestoreSnapshot != null) {
+            PlaybackService.requestStop(this)
+            applyBackgroundSnapshot(coldRestoreSnapshot)
+        }
+
         initializePlayer(data)
 
         // Load saved subtitle settings for this video
         loadSavedSubtitleSettings()
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            val session = PlayerPlaylistResolver(this@VideoPlayerActivity).resolve(intent, data, playlistAutoplayEnabled)
+        val initialUri = data
+        playlistResolveJob?.cancel()
+        playlistResolveJob = lifecycleScope.launch(Dispatchers.IO) {
+            val resolvedSession = PlayerPlaylistResolver(this@VideoPlayerActivity).resolve(intent, initialUri, playlistAutoplayEnabled)
+            val fallbackSession = if (resolvedSession == null && coldRestoreSnapshot != null && coldRestoreSnapshot.playlistUriStrings.isNotEmpty()) {
+                val entries = coldRestoreSnapshot.playlistUriStrings.mapIndexed { idx, uriStr ->
+                    PlayerPlaylistEntry(
+                        id = uriStr,
+                        uriString = uriStr,
+                        title = coldRestoreSnapshot.playlistTitles.getOrElse(idx) {
+                            Uri.parse(uriStr).lastPathSegment?.substringAfterLast('/') ?: "Video"
+                        }
+                    )
+                }
+                val safeIdx = entries.indexOfFirst { it.uriString == initialUri.toString() }
+                    .takeIf { it >= 0 }
+                    ?: coldRestoreSnapshot.playlistCurrentIndex.coerceIn(0, entries.lastIndex)
+                PlayerPlaylistSession(
+                    title = coldRestoreSnapshot.title,
+                    items = entries,
+                    currentIndex = safeIdx,
+                    autoplayEnabled = playlistAutoplayEnabled
+                )
+            } else {
+                resolvedSession
+            }
             withContext(Dispatchers.Main) {
-                currentPlaylistSession = session
+                if (isFinishing || isDestroyed || currentVideoUri != initialUri) return@withContext
+                currentPlaylistSession = fallbackSession
                 if (::playerQueueAdapter.isInitialized) {
-                    playerQueueAdapter.updateData(session?.items.orEmpty(), currentVideoUri?.toString())
+                    playerQueueAdapter.updateData(fallbackSession?.items.orEmpty(), currentVideoUri?.toString())
                     bindPlaylistPanel()
                 }
             }
@@ -383,9 +455,15 @@ class VideoPlayerActivity : AppCompatActivity() {
         val playlistRecycler = findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.recycler_playlist)
         val btnPlaylist = findViewById<ImageButton>(R.id.btn_playlist)
         val btnMore = findViewById<ImageButton>(R.id.btn_more)
+        btnPinControls = findViewById(R.id.btn_pin_controls)
         screenLockOverlay = findViewById(R.id.screen_lock_overlay)
         screenLockButton = findViewById(R.id.btn_screen_lock)
         screenLockHint = findViewById(R.id.text_screen_lock_hint)
+
+        updatePinControlsButton()
+        btnPinControls.setOnClickListener {
+            togglePinControls()
+        }
 
         playerQueueAdapter = PlayerQueueAdapter(
             items = currentPlaylistSession?.items.orEmpty(),
@@ -474,32 +552,33 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         ContextCompat.registerReceiver(this, pipReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         
-        // Initialize zoom gesture detector and custom listener
+        // Initialize zoom gesture detector and full-height gesture root/surface
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        val gestureLayer = findViewById<View>(R.id.player_gesture_layer)
+        val playerRoot = findViewById<PlayerGestureRootLayout>(R.id.player_root)
         val customGestureListener = PlayerGestureListener(
             activity = this,
-            playerView = playerView,
+            gestureSurface = gestureLayer,
+            zoomTargetView = playerView,
             audioManager = audioManager,
+            isBrightnessEnabled = { videoEnhancerEnabled },
+            isVolumeEnabled = { audioEnhancerEnabled },
             onSeek = { ms -> seekBy(ms) },
             onToggleControls = { toggleControlsVisibility() },
             onBrightnessChanged = { percentage ->
-                val brightnessIndicator = findViewById<LinearLayout>(R.id.brightness_indicator)
-                val brightnessText = findViewById<TextView>(R.id.brightness_text)
                 brightnessText.text = "$percentage%"
                 brightnessIndicator.visibility = View.VISIBLE
-                uiHandler.removeCallbacksAndMessages("brightness")
-                uiHandler.postDelayed({ brightnessIndicator.visibility = View.GONE }, 1000)
+                uiHandler.removeCallbacks(hideBrightnessRunnable)
+                uiHandler.postDelayed(hideBrightnessRunnable, 1000L)
             },
             onVolumeChanged = { percentage ->
-                val volumeIndicator = findViewById<LinearLayout>(R.id.volume_indicator)
-                val volumeText = findViewById<TextView>(R.id.volume_text)
                 volumeText.text = "$percentage%"
                 volumeIndicator.visibility = View.VISIBLE
-                uiHandler.removeCallbacksAndMessages("volume")
-                uiHandler.postDelayed({ volumeIndicator.visibility = View.GONE }, 1000)
+                uiHandler.removeCallbacks(hideVolumeRunnable)
+                uiHandler.postDelayed(hideVolumeRunnable, 1000L)
             }
         )
-        
+
         scaleGestureDetector = ScaleGestureDetector(this, customGestureListener)
         val gestureDetector = GestureDetector(this, customGestureListener)
 
@@ -514,28 +593,76 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
 
-        playerView.setOnTouchListener { _, event ->
-            if (isScreenLocked) {
-                return@setOnTouchListener true
+        playerRoot.isGestureEnabled = { !isScreenLocked && !isGifMode }
+        playerRoot.isLeftVerticalEnabled = { videoEnhancerEnabled }
+        playerRoot.isRightVerticalEnabled = { audioEnhancerEnabled }
+        playerRoot.excludedViewIds = listOf(
+            R.id.seek_timeline,
+            R.id.timeline_markers_overlay,
+            R.id.playlist_panel,
+            R.id.snapshot_action_banner,
+            R.id.screen_lock_container
+        )
+        playerRoot.onVerticalGestureStart = { ev ->
+            customGestureListener.onTouchDown(ev)
+        }
+        playerRoot.onVerticalGestureMove = { ev ->
+            longPressActive = false
+            uiHandler.removeCallbacks(longPressRunnable)
+            customGestureListener.onVerticalMove(ev)
+        }
+        playerRoot.onVerticalGestureEnd = {
+            longPressActive = false
+            uiHandler.removeCallbacks(longPressRunnable)
+            customGestureListener.onTouchEnd()
+        }
+        playerRoot.onPointerReanchor = { rx, ry ->
+            customGestureListener.onTouchDownAt(rx, ry)
+        }
+
+        gestureLayer.setOnTouchListener { _, event ->
+            if (isScreenLocked || isGifMode) {
+                return@setOnTouchListener false
             }
             scaleGestureDetector.onTouchEvent(event)
-            
+
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    wasMultiTouch = false
                     customGestureListener.onTouchDown(event)
                     longPressActive = true
-                    longPressDir = if (event.x < playerView.width / 2) -1 else 1
+                    longPressDir = if (event.x < gestureLayer.width / 2f) -1 else 1
                     uiHandler.postDelayed(longPressRunnable, 600)
                 }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    wasMultiTouch = true
+                    longPressActive = false
+                    uiHandler.removeCallbacks(longPressRunnable)
+                    customGestureListener.onTouchEnd()
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    if (event.pointerCount <= 2) {
+                        val remaining = if (event.actionIndex == 0) 1 else 0
+                        if (remaining < event.pointerCount) {
+                            customGestureListener.onTouchDownAt(event.getX(remaining), event.getY(remaining))
+                        }
+                    }
+                }
                 MotionEvent.ACTION_MOVE -> {
-                    customGestureListener.onTouchMove(event)
-                    longPressActive = false // Cancel long press if moving
+                    if (!scaleGestureDetector.isInProgress && !wasMultiTouch && event.pointerCount == 1) {
+                        customGestureListener.onTouchMove(event)
+                    }
+                    longPressActive = false
+                    uiHandler.removeCallbacks(longPressRunnable)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    wasMultiTouch = false
                     longPressActive = false
+                    uiHandler.removeCallbacks(longPressRunnable)
+                    customGestureListener.onTouchEnd()
                 }
             }
-            
+
             gestureDetector.onTouchEvent(event)
             true
         }
@@ -577,26 +704,24 @@ class VideoPlayerActivity : AppCompatActivity() {
             activity = this,
             triggerButton = findViewById(R.id.btn_speed_trigger),
             initialSpeed = speed,
+            initialPreservePitch = preservePitchEnabled,
             onApplySpeed = { newSpeed ->
                 speed = newSpeed.coerceIn(0.5f, 16.0f)
-                player?.let { p ->
-                    p.playbackParameters = PlaybackParameters(speed, 1.0f)
-                }
+                applyPlaybackParameters(speed)
+            },
+            onTogglePreservePitch = { enabled ->
+                preservePitchEnabled = enabled
+                playbackModePreferences.setPreservePitchEnabled(enabled)
+                applyPlaybackParameters(if (isSpeedBoosted) 2.5f else speed)
             },
             onUserInteraction = { resetAutoHideTimer() },
         )
         playbackSpeedController.bind()
         playbackSpeedController.updateSpeed(speed)
+        playbackSpeedController.updatePreservePitch(preservePitchEnabled)
 
         fun handlePickedSubtitle(uri: Uri) {
-            try {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: SecurityException) {
-            }
-            subtitleMap = loadSrt(uri)
-            currentSubtitleUri = uri
-            saveCurrentSubtitleSettings()
-            Toast.makeText(this, "Đã tải phụ đề", Toast.LENGTH_SHORT).show()
+            loadSubtitleAsync(uri, showToast = true)
         }
 
         val pickSubtitle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -610,6 +735,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         btnMore.setOnClickListener { anchor ->
             val popup = PopupMenu(this, anchor)
             popup.menuInflater.inflate(R.menu.player_more_menu, popup.menu)
+            val canDeleteCurrent = currentVideoUri != null && !StreamUrlValidator.isNetworkUri(currentVideoUri!!)
+            popup.menu.findItem(R.id.action_delete_video)?.isVisible = canDeleteCurrent
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     R.id.action_subtitle_pick -> {
@@ -670,6 +797,10 @@ class VideoPlayerActivity : AppCompatActivity() {
                         enterPipMode()
                         true
                     }
+                    R.id.action_delete_video -> {
+                        promptDeleteCurrentVideo()
+                        true
+                    }
                     else -> false
                 }
             }
@@ -677,36 +808,8 @@ class VideoPlayerActivity : AppCompatActivity() {
             resetAutoHideTimer()
         }
 
-        // Render loop for subtitles
-        fun tick() {
-            val p = player ?: return
-            val positionMs = p.currentPosition // ExoPlayer already handles speed internally
-            val adjustedPositionMs = (positionMs - subtitleDelayMs).coerceAtLeast(0L)
-            val idx = subtitleMap.indexOfFirst { adjustedPositionMs in it.first..it.second }
-            if (idx != currentSubtitleIndex) {
-                currentSubtitleIndex = idx
-                val sourceText = if (idx >= 0 && subtitlesEnabled) subtitleMap[idx].third else ""
-                if (sourceText.isEmpty()) {
-                    subtitleText.text = ""
-                    subtitleText.visibility = View.GONE
-                } else {
-                    subtitleText.text = sourceText
-                    subtitleText.visibility = View.VISIBLE
-                }
-            }
-            currentTranscriptAdapter?.updateActivePosition(adjustedPositionMs)
-            // A-B Loop evaluation
-            if (isLoopActive) {
-                val start = loopPointA ?: 0L
-                val end = loopPointB ?: Long.MAX_VALUE
-                if (positionMs >= end) {
-                    p.seekTo(start)
-                }
-            }
-
-            uiHandler.postDelayed({ tick() }, 100)
-        }
-        tick()
+        // Render & timeline loops are lifecycle-managed so background handoff or destroy never stops/leaks them
+        startPlayerUiLoops()
 
         // Global Input Contract & Shortcuts
         controlsContainer.isFocusableInTouchMode = true
@@ -797,7 +900,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                         isHoldingBoostKey = false
                         uiHandler.removeCallbacks(boostPendingRunnable)
                         if (isSpeedBoosted) {
-                            player?.setPlaybackSpeed(originalPlaybackSpeed)
+                            applyPlaybackParameters(originalPlaybackSpeed)
                             isSpeedBoosted = false
                             playerHudHelper?.show("Tốc độ: ${originalPlaybackSpeed}x", 1000L)
                         }
@@ -833,27 +936,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             false
         }
 
-        // Timeline update loop
-        uiHandler.post(object: Runnable {
-            override fun run() {
-                player?.let { p ->
-                    val dur = if (p.duration > 0) p.duration else 0
-                    val pos = p.currentPosition
-                    txtDuration.text = formatDurationLabel(dur)
-                    timelinePreviewController?.updateDuration(dur)
-                    timelineMarkersOverlay?.durationMs = dur
-                    if (!isTimelineScrubbing) {
-                        txtCurrent.text = formatDurationLabel(pos)
-                    }
-                    if (dur > 0 && !isTimelineScrubbing) {
-                        timeline.progress = ((pos.toDouble() / dur) * 1000).toInt()
-                    }
-                }
-                uiHandler.postDelayed(this, 250)
-            }
-        })
-
-        timeline.setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener{
+        timeline.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
                     player?.let { p ->
@@ -907,6 +990,8 @@ class VideoPlayerActivity : AppCompatActivity() {
             showRenameDialog()
             true
         }
+
+        isPlaybackPipelineInitialized = true
     }
 
     private fun seekBy(ms: Long) {
@@ -919,6 +1004,14 @@ class VideoPlayerActivity : AppCompatActivity() {
     private fun toggleControlsVisibility() {
         if (isScreenLocked) return
         val controlsContainer = findViewById<View>(R.id.controls_container)
+        if (isControlsPinned) {
+            if (controlsContainer.visibility != View.VISIBLE || controlsContainer.alpha < 0.99f) {
+                showControlsWithoutTimer()
+            } else {
+                playerHudHelper?.show(getString(R.string.player_panel_pinned), 900L)
+            }
+            return
+        }
         val isVisible = controlsContainer.visibility == View.VISIBLE && controlsContainer.alpha >= 0.99f
 
         if (isVisible) {
@@ -991,7 +1084,10 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
     
     private fun scheduleAutoHide() {
-        if (isScreenLocked) return
+        if (isScreenLocked || isControlsPinned) {
+            cancelAutoHide()
+            return
+        }
         cancelAutoHide()
         autoHideRunnable = Runnable {
             hideControls()
@@ -1007,7 +1103,10 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
     
     private fun resetAutoHideTimer() {
-        if (isScreenLocked) return
+        if (isScreenLocked || isControlsPinned) {
+            cancelAutoHide()
+            return
+        }
         val controlsContainer = findViewById<View>(R.id.controls_container)
         if (controlsContainer.visibility == View.VISIBLE) {
             scheduleAutoHide()
@@ -1212,7 +1311,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 exoPlayer.setMediaItem(item)
             }
             
-            exoPlayer.playbackParameters = PlaybackParameters(speed, 1.0f)
+            applyPlaybackParameters(speed, exoPlayer)
             exoPlayer.prepare()
             
             exoPlayer.playWhenReady = shouldResumePlaybackOnSwitch
@@ -1277,12 +1376,23 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::deleteFlowController.isInitialized) {
+            deleteFlowController.saveState(outState)
+        }
+    }
+
     override fun onPause() {
         super.onPause()
-        
+        if (!isPlaybackPipelineInitialized || isGifMode) return
+
+        stopPlayerUiLoops()
         hideSnapshotActionBanner()
         currentTranscriptDialog?.dismiss()
         currentMomentsDialog?.dismiss()
+        currentAnnotationDialog?.dismiss()
+        currentAnnotationDialog = null
         currentMemeGridDialog?.dismiss()
         currentMemeGridDialog = null
         releaseMemeGridBitmaps()
@@ -1290,7 +1400,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         // Reset speed boost if activity loses focus or pauses
         uiHandler.removeCallbacks(boostPendingRunnable)
         if (isSpeedBoosted) {
-            player?.setPlaybackSpeed(originalPlaybackSpeed)
+            applyPlaybackParameters(originalPlaybackSpeed)
             isSpeedBoosted = false
             isHoldingBoostKey = false
         }
@@ -1309,7 +1419,18 @@ class VideoPlayerActivity : AppCompatActivity() {
     
     override fun onResume() {
         super.onResume()
+        if (!isPlaybackPipelineInitialized || isGifMode) return
+
         audioOnlyModeEnabled = playbackModePreferences.isAudioOnlyEnabled()
+        isControlsPinned = playbackModePreferences.isControlsPinned()
+        preservePitchEnabled = playbackModePreferences.isPreservePitchEnabled()
+        if (::btnPinControls.isInitialized) {
+            updatePinControlsButton()
+        }
+        if (::playbackSpeedController.isInitialized) {
+            playbackSpeedController.updatePreservePitch(preservePitchEnabled)
+        }
+
         restorePlaybackFromServiceIfNeeded()
         
         // Restore player state if it was released
@@ -1317,8 +1438,12 @@ class VideoPlayerActivity : AppCompatActivity() {
             initializePlayer(currentVideoUri!!)
             bindPreviewIfNeeded()
         }
-        player?.let(::applyAudioOnlyMode)
+        player?.let {
+            applyAudioOnlyMode(it)
+            applyPlaybackParameters(if (isSpeedBoosted) 2.5f else speed, it)
+        }
         
+        startPlayerUiLoops()
         reloadMomentsForCurrentVideo()
 
         // Show controls when resuming the activity
@@ -1327,7 +1452,9 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        
+        if (!isPlaybackPipelineInitialized || isGifMode) return
+
+        stopPlayerUiLoops()
         // Save playback position to history
         currentVideoUri?.let { uri ->
             player?.let { player ->
@@ -1346,9 +1473,11 @@ class VideoPlayerActivity : AppCompatActivity() {
     
     override fun onDestroy() {
         super.onDestroy()
+        stopPlayerUiLoops()
+        uiHandler.removeCallbacksAndMessages(null)
         // onCreate has several early `return` paths (GIF, shared link, invalid stream URL) that
         // finish the Activity before these are initialized, so every teardown here must be guarded.
-        if (::subtitlePrefsService.isInitialized) {
+        if (isPlaybackPipelineInitialized && ::subtitlePrefsService.isInitialized) {
             saveCurrentSubtitleSettings()
         }
         try {
@@ -1360,6 +1489,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         currentTranscriptAdapter = null
         currentMomentsDialog?.dismiss()
         currentMomentsDialog = null
+        currentAnnotationDialog?.dismiss()
+        currentAnnotationDialog = null
         currentMemeGridDialog?.dismiss()
         currentMemeGridDialog = null
         releaseMemeGridBitmaps()
@@ -1377,6 +1508,8 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private fun showGif(uri: Uri) {
+        isGifMode = true
+        isPlaybackPipelineInitialized = false
         currentVideoUri = uri
         currentVideoName = uri.lastPathSegment?.substringAfterLast('/') ?: "GIF"
         val videoTitle = findViewById<TextView>(R.id.video_title)
@@ -1388,14 +1521,68 @@ class VideoPlayerActivity : AppCompatActivity() {
         val subtitleText = findViewById<TextView>(R.id.subtitle_text)
         val volumeIndicator = findViewById<View>(R.id.volume_indicator)
         val brightnessIndicator = findViewById<View>(R.id.brightness_indicator)
+        val screenLockContainer = findViewById<View>(R.id.screen_lock_container)
         playerView.visibility = View.GONE
         controlsContainer.visibility = View.GONE
         dimmer.visibility = View.GONE
         subtitleText.visibility = View.GONE
         volumeIndicator.visibility = View.GONE
         brightnessIndicator.visibility = View.GONE
+        screenLockContainer?.visibility = View.GONE
         gifView.visibility = View.VISIBLE
-        gifView.setImageURI(uri)
+        com.bumptech.glide.Glide.with(this)
+            .load(uri)
+            .error(R.drawable.ic_video_placeholder)
+            .into(gifView)
+    }
+
+    private fun extractIncomingMediaUri(incomingIntent: Intent?): Uri? {
+        if (incomingIntent == null) return null
+        incomingIntent.data?.let { return it }
+        if (incomingIntent.action == Intent.ACTION_SEND) {
+            val type = incomingIntent.type.orEmpty()
+            if (type.startsWith("video/") || type.startsWith("audio/") || type == "image/gif") {
+                val streamUri = incomingIntent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (streamUri != null) return streamUri
+                val clip = incomingIntent.clipData
+                if (clip != null && clip.itemCount > 0) {
+                    return clip.getItemAt(0).uri
+                }
+            }
+        }
+        return null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            recreate()
+            return
+        }
+        val newUri = extractIncomingMediaUri(intent) ?: return
+        val incomingMime = intent.type ?: contentResolver.getType(newUri)
+        val incomingIsGif = incomingMime == "image/gif" || newUri.toString().lowercase(Locale.ROOT).endsWith(".gif")
+        if (!isPlaybackPipelineInitialized || isGifMode != incomingIsGif) {
+            recreate()
+            return
+        }
+        if (newUri != currentVideoUri) {
+            switchToVideo(newUri)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!isPlaybackPipelineInitialized || isGifMode) return
+        val controlsContainer = findViewById<View>(R.id.controls_container)
+        val timeline = findViewById<SeekBar>(R.id.seek_timeline)
+        controlsContainer.post {
+            updateSubtitlePosition(controlsContainer.visibility == View.VISIBLE)
+        }
+        timeline.post {
+            timelineMarkersOverlay?.setPadding(timeline.paddingLeft, 0, timeline.paddingRight, 0)
+        }
     }
 
     private fun applyAudioOnlyMode(activePlayer: ExoPlayer) {
@@ -1411,11 +1598,14 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private fun shouldHandOffPlaybackToService(): Boolean {
+        val activePlayer = player ?: return false
         return !isChangingConfigurations &&
             !isFinishing &&
             !isInPictureInPictureMode &&
+            !isGifMode &&
+            !isDeleteConsentPending &&
             currentVideoUri != null &&
-            player != null
+            (activePlayer.playWhenReady || audioOnlyModeEnabled)
     }
 
     private fun handOffPlaybackToService() {
@@ -1431,13 +1621,17 @@ class VideoPlayerActivity : AppCompatActivity() {
             positionMs = activePlayer.currentPosition,
             playbackSpeed = speed,
             playWhenReady = activePlayer.playWhenReady,
+            preservePitch = preservePitchEnabled,
             playlistUriStrings = playlistUris,
             playlistTitles = playlistTitles,
             playlistCurrentIndex = currentIndex
         )
-        startService(
-            PlaybackService.buildStartIntent(this, snapshot)
-        )
+        val startIntent = PlaybackService.buildStartIntent(this, snapshot)
+        try {
+            startService(startIntent)
+        } catch (_: IllegalStateException) {
+            runCatching { ContextCompat.startForegroundService(this, startIntent) }
+        }
         activePlayer.pause()
         activePlayer.release()
         player = null
@@ -1448,17 +1642,71 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private fun restorePlaybackFromServiceIfNeeded() {
         val snapshot = PlaybackService.getLatestSnapshot() ?: return
-        val activeUri = currentVideoUri?.toString() ?: return
-        if (snapshot.uriString != activeUri) return
-        applyBackgroundSnapshot(snapshot)
-        startService(PlaybackService.buildStopIntent(this))
+        PlaybackService.requestStop(this)
+
+        val activeUri = currentVideoUri?.toString()
+        val sameVideo = snapshot.uriString == activeUri
+        val inSamePlaylist = activeUri != null && (
+            snapshot.playlistUriStrings.contains(activeUri) ||
+                currentPlaylistSession?.items?.any { it.uriString == snapshot.uriString } == true
+            )
+
+        if (sameVideo) {
+            applyBackgroundSnapshot(snapshot)
+            player?.let { p ->
+                val restorePos = pendingRestorePositionMs
+                if (restorePos != null && restorePos > 0L) {
+                    p.seekTo(restorePos)
+                }
+                pendingRestorePositionMs = null
+                p.playWhenReady = snapshot.playWhenReady
+                if (snapshot.playWhenReady) p.play()
+            }
+        } else if (inSamePlaylist) {
+            val nextUri = Uri.parse(snapshot.uriString)
+            player?.release()
+            player = null
+            playerView.player = null
+            timelinePreviewController?.release()
+            timelinePreviewController = null
+
+            currentVideoUri = nextUri
+            currentVideoName = snapshot.title
+            subtitleMap = emptyList()
+            currentSubtitleIndex = -1
+            currentSubtitleUri = null
+            findViewById<TextView>(R.id.subtitle_text).apply {
+                text = ""
+                visibility = View.GONE
+            }
+            findViewById<TextView>(R.id.video_title).text =
+                currentVideoName.substringBeforeLast('.').replace('_', ' ')
+            loadSavedSubtitleSettings()
+            applyBackgroundSnapshot(snapshot)
+
+            val session = currentPlaylistSession
+            if (session != null) {
+                val matchedIdx = session.items.indexOfFirst { it.uriString == snapshot.uriString }
+                if (matchedIdx >= 0) {
+                    currentPlaylistSession = session.copy(currentIndex = matchedIdx)
+                }
+            }
+            if (::playerQueueAdapter.isInitialized) {
+                playerQueueAdapter.updateData(currentPlaylistSession?.items.orEmpty(), snapshot.uriString)
+                bindPlaylistPanel()
+            }
+        }
     }
 
     private fun applyBackgroundSnapshot(snapshot: BackgroundPlaybackSnapshot) {
         pendingRestorePositionMs = snapshot.positionMs
         speed = snapshot.playbackSpeed
+        preservePitchEnabled = snapshot.preservePitch
         shouldResumePlaybackOnSwitch = snapshot.playWhenReady
-        playbackSpeedController.updateSpeed(speed)
+        if (::playbackSpeedController.isInitialized) {
+            playbackSpeedController.updateSpeed(speed)
+            playbackSpeedController.updatePreservePitch(preservePitchEnabled)
+        }
     }
     
     private fun showVideoEndDialog() {
@@ -1526,6 +1774,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         currentMomentsDialog = null
         reloadMomentsForCurrentVideo()
 
+        currentAnnotationDialog?.dismiss()
+        currentAnnotationDialog = null
         currentMemeGridDialog?.dismiss()
         currentMemeGridDialog = null
         releaseMemeGridBitmaps()
@@ -1535,6 +1785,10 @@ class VideoPlayerActivity : AppCompatActivity() {
         subtitleMap = emptyList()
         currentSubtitleIndex = -1
         currentSubtitleUri = null
+        findViewById<TextView>(R.id.subtitle_text).apply {
+            text = ""
+            visibility = View.GONE
+        }
         loadSavedSubtitleSettings()
 
         val displayName = currentVideoName.substringBeforeLast('.').replace('_', ' ')
@@ -1544,13 +1798,18 @@ class VideoPlayerActivity : AppCompatActivity() {
         initializePlayer(videoUri)
         showControls()
         
-        lifecycleScope.launch(Dispatchers.IO) {
+        playlistResolveJob?.cancel()
+        playlistResolveJob = lifecycleScope.launch(Dispatchers.IO) {
             val session = resolvePlaylistSessionFor(videoUri)
             withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed || currentVideoUri != videoUri) return@withContext
                 currentPlaylistSession = session
                 currentVideoName = resolveVideoDisplayName(videoUri)
                 val newDisplayName = currentVideoName.substringBeforeLast('.').replace('_', ' ')
                 findViewById<TextView>(R.id.video_title).text = newDisplayName
+                if (::playerQueueAdapter.isInitialized) {
+                    playerQueueAdapter.updateData(session?.items.orEmpty(), currentVideoUri?.toString())
+                }
                 bindPlaylistPanel()
             }
         }
@@ -1923,66 +2182,6 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadSrt(uri: android.net.Uri): List<Triple<Long, Long, String>> {
-        return try {
-            val input = contentResolver.openInputStream(uri) ?: return emptyList()
-            val reader = BufferedReader(InputStreamReader(input, "UTF-8"))
-            val list = mutableListOf<Triple<Long, Long, String>>()
-            var line: String?
-            var start: Long = -1
-            var end: Long = -1
-            val textBuilder = StringBuilder()
-            
-            fun flush() {
-                if (start >= 0 && end >= 0 && textBuilder.isNotEmpty()) {
-                    list.add(Triple(start, end, textBuilder.toString().trim()))
-                }
-                start = -1; end = -1; textBuilder.setLength(0)
-            }
-            
-            while (reader.readLine().also { line = it } != null) {
-                val l = line?.trim() ?: continue
-                if (l.matches(Regex("^\\d+$"))) continue
-                if (l.contains("-->")) {
-                    val parts = l.split("-->")
-                    if (parts.size == 2) {
-                        start = parseSrtTime(parts[0].trim())
-                        end = parseSrtTime(parts[1].trim())
-                    }
-                } else if (l.isEmpty()) {
-                    flush()
-                } else {
-                    if (textBuilder.isNotEmpty()) textBuilder.append('\n')
-                    textBuilder.append(l)
-                }
-            }
-            flush()
-            reader.close()
-            input.close()
-            list
-        } catch (e: Exception) {
-            e.printStackTrace()
-            Toast.makeText(this, "Lỗi đọc file phụ đề: ${e.message}", Toast.LENGTH_LONG).show()
-            emptyList()
-        }
-    }
-
-    private fun parseSrtTime(s: String): Long {
-        return try {
-            val parts = s.split(":", ",")
-            if (parts.size != 4) return 0L
-            
-            val h = parts[0].toLong()
-            val m = parts[1].toLong()
-            val sec = parts[2].toLong()
-            val ms = parts[3].toLong()
-            ((h*3600 + m*60 + sec)*1000 + ms)
-        } catch (e: Exception) {
-            e.printStackTrace()
-            0L
-        }
-    }
-    
     private fun showSubtitleEditor() {
         val dialog = BottomSheetDialog(this, R.style.BottomSheetDialog)
         val dialogView = layoutInflater.inflate(R.layout.dialog_subtitle_editor, null)
@@ -2367,9 +2566,11 @@ class VideoPlayerActivity : AppCompatActivity() {
     
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode)
+        if (!isPlaybackPipelineInitialized || isGifMode) return
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             if (isInPictureInPictureMode) {
                 // Hide all UI elements in PiP mode
+                cancelAutoHide()
                 findViewById<View>(R.id.controls_container).visibility = View.GONE
                 findViewById<TextView>(R.id.video_title).visibility = View.GONE
                 screenLockOverlay.visibility = View.GONE
@@ -2378,9 +2579,6 @@ class VideoPlayerActivity : AppCompatActivity() {
                 setupPipMode()
             } else {
                 // Show UI elements when exiting PiP mode
-                if (!isScreenLocked) {
-                    findViewById<View>(R.id.controls_container).visibility = View.VISIBLE
-                }
                 findViewById<TextView>(R.id.video_title).visibility = View.VISIBLE
                 screenLockButton.visibility = View.VISIBLE
                 if (isScreenLocked) {
@@ -2388,6 +2586,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                     screenLockOverlay.alpha = 1f
                     screenLockHint.visibility = View.VISIBLE
                     screenLockHint.alpha = 1f
+                } else {
+                    showControls()
                 }
             }
         }
@@ -2407,14 +2607,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                 subtitleDelayMs = settings.subtitleDelayMs
                 subtitlesEnabled = settings.isEnabled
                 settings.subtitlePath?.let { path ->
-                    try {
-                        val uri = Uri.parse(path)
-                        subtitleMap = loadSrt(uri)
-                        currentSubtitleUri = uri
-                        Toast.makeText(this, "Đã tải phụ đề đã lưu", Toast.LENGTH_SHORT).show()
-                    } catch (e: Exception) {
-                        Toast.makeText(this, "Không thể tải phụ đề đã lưu", Toast.LENGTH_SHORT).show()
-                    }
+                    runCatching { Uri.parse(path) }
+                        .onSuccess { subUri -> loadSubtitleAsync(subUri, showToast = false) }
                 }
                 updateSubtitleStyle()
             } else {
@@ -2845,10 +3039,12 @@ class VideoPlayerActivity : AppCompatActivity() {
                     if (copyResult == PixelCopy.SUCCESS) {
                         runOnUiThread { onCaptured(bitmap) }
                     } else {
+                        if (!bitmap.isRecycled) bitmap.recycle()
                         captureFrameWithRetriever(onCaptured)
                     }
                 }, uiHandler)
             } catch (e: Exception) {
+                if (!bitmap.isRecycled) bitmap.recycle()
                 captureFrameWithRetriever(onCaptured)
             }
         } else if (surfaceView is TextureView) {
@@ -2903,6 +3099,13 @@ class VideoPlayerActivity : AppCompatActivity() {
         val baseBitmap = rawFrameBitmaps[slotIndex] ?: memeGridFrames[slotIndex] ?: return
 
         val annotationDialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        currentAnnotationDialog?.dismiss()
+        currentAnnotationDialog = annotationDialog
+        annotationDialog.setOnDismissListener {
+            if (currentAnnotationDialog === annotationDialog) {
+                currentAnnotationDialog = null
+            }
+        }
         val view = layoutInflater.inflate(R.layout.dialog_frame_annotation, null)
         annotationDialog.setContentView(view)
 
@@ -3122,15 +3325,24 @@ class VideoPlayerActivity : AppCompatActivity() {
                     return@capturePlayerFrame
                 }
                 val downscaled = MemeGridComposer.downscaleIfNeeded(rawBitmap)
-                rawFrameBitmaps[slotIndex]?.let {
-                    if (!it.isRecycled && it != downscaled) it.recycle()
+                if (downscaled !== rawBitmap && !rawBitmap.isRecycled) {
+                    rawBitmap.recycle()
+                }
+                if (currentMemeGridDialog !== dialog || isFinishing || isDestroyed) {
+                    if (!downscaled.isRecycled) downscaled.recycle()
+                    return@capturePlayerFrame
+                }
+
+                val prevRaw = rawFrameBitmaps[slotIndex]
+                val prevGrid = memeGridFrames[slotIndex]
+                if (prevRaw != null && !prevRaw.isRecycled && prevRaw !== downscaled) {
+                    prevRaw.recycle()
+                }
+                if (prevGrid != null && !prevGrid.isRecycled && prevGrid !== prevRaw && prevGrid !== downscaled) {
+                    prevGrid.recycle()
                 }
                 rawFrameBitmaps[slotIndex] = downscaled
                 frameAnnotations[slotIndex] = emptyList()
-
-                memeGridFrames[slotIndex]?.let {
-                    if (!it.isRecycled && it != downscaled) it.recycle()
-                }
                 memeGridFrames[slotIndex] = downscaled
 
                 runOnUiThread {
@@ -3196,10 +3408,15 @@ class VideoPlayerActivity : AppCompatActivity() {
                 playerHudHelper?.show("⚠️ Cần đủ $req khung hình để tạo meme")
                 return
             }
-            val frames = mutableListOf<Bitmap>()
+            val exportFrames = mutableListOf<Bitmap>()
             for (i in 0 until req) {
-                val f = memeGridFrames[i] ?: return
-                frames.add(f)
+                val src = memeGridFrames[i]
+                if (src == null || src.isRecycled) {
+                    exportFrames.forEach { if (!it.isRecycled) it.recycle() }
+                    playerHudHelper?.show("⚠️ Frame no longer available")
+                    return
+                }
+                exportFrames.add(src.copy(src.config ?: Bitmap.Config.ARGB_8888, false))
             }
             val caption = editCaption?.text?.toString()?.trim()
             val hasCaption = !caption.isNullOrEmpty()
@@ -3209,21 +3426,24 @@ class VideoPlayerActivity : AppCompatActivity() {
             dialog.dismiss()
 
             lifecycleScope.launch(Dispatchers.Default) {
-                val dimensions = MemeGridHelper.calculateDimensionsForLayout(
-                    sourceFrameWidth = frames[0].width,
-                    sourceFrameHeight = frames[0].height,
-                    hasCaption = hasCaption,
-                    layout = activeLayout
-                )
-                val composite = MemeGridComposer.stitch(frames, caption, dimensions)
+                var composite: Bitmap? = null
+                try {
+                    val dimensions = MemeGridHelper.calculateDimensionsForLayout(
+                        sourceFrameWidth = exportFrames[0].width,
+                        sourceFrameHeight = exportFrames[0].height,
+                        hasCaption = hasCaption,
+                        layout = activeLayout
+                    )
+                    composite = MemeGridComposer.stitch(exportFrames, caption, dimensions)
 
-                withContext(Dispatchers.IO) {
-                    try {
+                    withContext(Dispatchers.IO) {
                         val filename = MemeGridHelper.generateFilename()
                         val contentValues = ContentValues().apply {
                             put(MediaStore.Images.Media.DISPLAY_NAME, filename)
                             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MemePlayer")
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MemePlayer")
+                            }
                         }
                         val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
                         if (uri != null) {
@@ -3239,14 +3459,14 @@ class VideoPlayerActivity : AppCompatActivity() {
                                 playerHudHelper?.show("⚠️ Could not create meme")
                             }
                         }
-                    } catch (e: Exception) {
-                        withContext(Dispatchers.Main) {
-                            playerHudHelper?.show("⚠️ Could not create meme: ${e.message}")
-                        }
-                    } finally {
-                        if (!composite.isRecycled) composite.recycle()
-                        releaseMemeGridBitmaps()
                     }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        playerHudHelper?.show("⚠️ Could not create meme: ${e.message}")
+                    }
+                } finally {
+                    composite?.let { if (!it.isRecycled) it.recycle() }
+                    exportFrames.forEach { if (!it.isRecycled) it.recycle() }
                 }
             }
         }
@@ -3264,8 +3484,9 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private fun processAndSaveSnapshot(baseBitmap: Bitmap) {
         lifecycleScope.launch(Dispatchers.IO) {
+            var outputBitmap: Bitmap? = null
             try {
-                val outputBitmap = baseBitmap.copy(Bitmap.Config.ARGB_8888, true)
+                outputBitmap = baseBitmap.copy(Bitmap.Config.ARGB_8888, true)
                 // Burn subtitle if enabled and current subtitle is visible
                 val idx = currentSubtitleIndex
                 if (subtitlesEnabled && idx in subtitleMap.indices) {
@@ -3289,7 +3510,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                 val contentValues = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, filename)
                     put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MemePlayer")
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MemePlayer")
+                    }
                 }
 
                 val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
@@ -3310,6 +3533,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                     playerHudHelper?.show("⚠️ Snapshot failed: ${e.message}")
                 }
             } finally {
+                outputBitmap?.let { if (!it.isRecycled) it.recycle() }
+                if (!baseBitmap.isRecycled) baseBitmap.recycle()
                 isCapturingSnapshot = false
             }
         }
@@ -3366,6 +3591,185 @@ class VideoPlayerActivity : AppCompatActivity() {
             playerHudHelper?.show("⚠️ No share target available")
         } catch (e: Exception) {
             playerHudHelper?.show("⚠️ Share failed: ${e.message}")
+        }
+    }
+
+    private fun startPlayerUiLoops() {
+        stopPlayerUiLoops()
+        val subtitleText = findViewById<TextView>(R.id.subtitle_text)
+        val timeline = findViewById<SeekBar>(R.id.seek_timeline)
+        val txtCurrent = findViewById<TextView>(R.id.txt_current)
+        val txtDuration = findViewById<TextView>(R.id.txt_duration)
+
+        val tickRunnable = object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed) return
+                val p = player
+                if (p != null) {
+                    val positionMs = p.currentPosition
+                    val adjustedPositionMs = (positionMs - subtitleDelayMs).coerceAtLeast(0L)
+                    val idx = subtitleMap.indexOfFirst { adjustedPositionMs in it.first..it.second }
+                    if (idx != currentSubtitleIndex) {
+                        currentSubtitleIndex = idx
+                        val sourceText = if (idx >= 0 && subtitlesEnabled) subtitleMap[idx].third else ""
+                        if (sourceText.isEmpty()) {
+                            subtitleText.text = ""
+                            subtitleText.visibility = View.GONE
+                        } else {
+                            subtitleText.text = sourceText
+                            subtitleText.visibility = View.VISIBLE
+                        }
+                    }
+                    currentTranscriptAdapter?.updateActivePosition(adjustedPositionMs)
+                    if (isLoopActive) {
+                        val start = loopPointA ?: 0L
+                        val end = loopPointB ?: Long.MAX_VALUE
+                        if (positionMs >= end) {
+                            p.seekTo(start)
+                        }
+                    }
+                }
+                uiHandler.postDelayed(this, 100L)
+            }
+        }
+
+        val timelineRunnable = object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed) return
+                player?.let { p ->
+                    val dur = if (p.duration > 0) p.duration else 0L
+                    val pos = p.currentPosition
+                    txtDuration.text = formatDurationLabel(dur)
+                    timelinePreviewController?.updateDuration(dur)
+                    timelineMarkersOverlay?.durationMs = dur
+                    if (!isTimelineScrubbing) {
+                        txtCurrent.text = formatDurationLabel(pos)
+                    }
+                    if (dur > 0 && !isTimelineScrubbing) {
+                        timeline.progress = ((pos.toDouble() / dur) * 1000).toInt()
+                    }
+                }
+                uiHandler.postDelayed(this, 250L)
+            }
+        }
+
+        subtitleLoopRunnable = tickRunnable
+        timelineUpdateRunnable = timelineRunnable
+        uiHandler.post(tickRunnable)
+        uiHandler.post(timelineRunnable)
+    }
+
+    private fun stopPlayerUiLoops() {
+        subtitleLoopRunnable?.let { uiHandler.removeCallbacks(it) }
+        subtitleLoopRunnable = null
+        timelineUpdateRunnable?.let { uiHandler.removeCallbacks(it) }
+        timelineUpdateRunnable = null
+    }
+
+    private fun loadSubtitleAsync(uri: Uri, showToast: Boolean) {
+        val targetVideoUri = currentVideoUri
+        subtitleLoadJob?.cancel()
+        subtitleLoadJob = lifecycleScope.launch {
+            runCatching {
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: SecurityException) {
+                }
+                SubtitleFileLoader.loadFromUri(this@VideoPlayerActivity, uri)
+            }.onSuccess { cues ->
+                if (isFinishing || isDestroyed || currentVideoUri != targetVideoUri) return@onSuccess
+                subtitleMap = cues
+                currentSubtitleUri = uri
+                currentSubtitleIndex = -1
+                if (showToast) {
+                    saveCurrentSubtitleSettings()
+                    Toast.makeText(this@VideoPlayerActivity, "Đã tải phụ đề", Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure { err ->
+                if (isFinishing || isDestroyed || currentVideoUri != targetVideoUri) return@onFailure
+                if (showToast) {
+                    Toast.makeText(
+                        this@VideoPlayerActivity,
+                        "Lỗi đọc file phụ đề: ${err.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun applyPlaybackParameters(targetSpeed: Float, targetPlayer: ExoPlayer? = player) {
+        val clampedSpeed = targetSpeed.coerceIn(0.5f, 16.0f)
+        val pitch = PlaybackModePreferences.resolvePlaybackPitch(clampedSpeed, preservePitchEnabled)
+        targetPlayer?.playbackParameters = PlaybackParameters(clampedSpeed, pitch)
+    }
+
+    private fun togglePinControls() {
+        isControlsPinned = !isControlsPinned
+        playbackModePreferences.setControlsPinned(isControlsPinned)
+        updatePinControlsButton()
+        if (isControlsPinned) {
+            showControlsWithoutTimer()
+            cancelAutoHide()
+            playerHudHelper?.show(getString(R.string.player_panel_pinned), 1200L)
+        } else {
+            scheduleAutoHide()
+            playerHudHelper?.show(getString(R.string.player_panel_unpinned), 1200L)
+        }
+    }
+
+    private fun updatePinControlsButton() {
+        if (!::btnPinControls.isInitialized) return
+        btnPinControls.setImageResource(if (isControlsPinned) R.drawable.ic_pin else R.drawable.ic_pin_off)
+        val tintColor = ContextCompat.getColor(
+            this,
+            if (isControlsPinned) R.color.primary_container else R.color.on_surface
+        )
+        btnPinControls.setColorFilter(tintColor)
+    }
+
+    private fun promptDeleteCurrentVideo() {
+        val uri = currentVideoUri ?: return
+        if (StreamUrlValidator.isNetworkUri(uri)) {
+            Toast.makeText(this, R.string.delete_video_no_permission, Toast.LENGTH_SHORT).show()
+            return
+        }
+        player?.pause()
+        isDeleteConsentPending = true
+        val file = uri.takeIf { it.scheme.equals("file", ignoreCase = true) }?.path?.let { java.io.File(it) }
+        deleteFlowController.confirmAndDelete(
+            VideoDeleteTarget(
+                uri = uri,
+                file = file,
+                displayName = currentVideoName.ifBlank { "Video" }
+            )
+        )
+    }
+
+    private fun handleCurrentVideoDeleted(target: VideoDeleteTarget) {
+        val deletedUriStr = target.uri?.toString()
+        val aliasSet = target.aliasUris.toSet()
+        val remainingItems = currentPlaylistSession?.items
+            ?.filterNot { it.uriString == deletedUriStr || it.uriString in aliasSet }
+            .orEmpty()
+
+        PlaybackService.requestStop(this)
+        player?.release()
+        player = null
+        timelinePreviewController?.release()
+        timelinePreviewController = null
+
+        if (remainingItems.isNotEmpty()) {
+            val prevIndex = currentPlaylistSession?.currentIndex ?: 0
+            val nextIndex = prevIndex.coerceIn(0, remainingItems.lastIndex)
+            currentPlaylistSession = currentPlaylistSession?.copy(
+                items = remainingItems,
+                currentIndex = nextIndex
+            )
+            switchToVideo(Uri.parse(remainingItems[nextIndex].uriString))
+        } else {
+            currentVideoUri = null
+            finish()
         }
     }
 }

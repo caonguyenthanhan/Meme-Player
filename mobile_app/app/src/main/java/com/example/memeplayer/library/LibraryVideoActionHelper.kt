@@ -18,20 +18,24 @@ object LibraryVideoActionHelper {
         fragment: Fragment,
         video: Video,
         playlistRepository: PlaylistRepository,
-        onLibraryDataChanged: () -> Unit
+        onLibraryDataChanged: () -> Unit,
+        onDeleteVideo: ((Video) -> Unit)? = null
     ) {
+        val options = buildList {
+            add(fragment.getString(R.string.library_add_to_playlist))
+            add(fragment.getString(R.string.library_edit_tags))
+            if (onDeleteVideo != null) {
+                add(fragment.getString(R.string.library_delete_video))
+            }
+        }.toTypedArray()
+
         AlertDialog.Builder(fragment.requireContext())
             .setTitle(video.name)
-            .setItems(
-                arrayOf(
-                    fragment.getString(R.string.library_add_to_playlist),
-                    fragment.getString(R.string.library_edit_tags)
-                )
-            ) { _, which ->
-                if (which == 0) {
-                    showAddToPlaylistDialog(fragment, video, playlistRepository, onLibraryDataChanged)
-                } else {
-                    showEditTagsDialog(fragment, video, playlistRepository, onLibraryDataChanged)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> showAddToPlaylistDialog(fragment, video, playlistRepository, onLibraryDataChanged)
+                    1 -> showEditTagsDialog(fragment, video, playlistRepository, onLibraryDataChanged)
+                    2 -> onDeleteVideo?.invoke(video)
                 }
             }
             .show()

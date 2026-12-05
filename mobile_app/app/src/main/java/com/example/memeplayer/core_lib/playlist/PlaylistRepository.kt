@@ -123,6 +123,40 @@ class PlaylistRepository private constructor(
         dao.deletePlaylist(playlistId)
     }
 
+    suspend fun removeVideoReferences(videoUri: String) {
+        if (videoUri.isBlank()) return
+        val targets = buildReferenceKeys(videoUri)
+        val affectedPlaylistIds = targets
+            .flatMap { key -> dao.getPlaylistIdsByUriOrPath(key) }
+            .distinct()
+        targets.forEach { key ->
+            dao.deletePlaylistItemsByUriOrPath(key)
+            dao.deleteVideoTags(key)
+        }
+        affectedPlaylistIds.forEach { playlistId ->
+            val playlist = getPlaylist(playlistId)
+            if (playlist != null) {
+                rebuildPlaylistSearch(playlist)
+            }
+        }
+    }
+
+    private fun buildReferenceKeys(value: String): List<String> {
+        val keys = linkedSetOf(value)
+        if (value.startsWith("file://", ignoreCase = true)) {
+            runCatching { android.net.Uri.parse(value).path }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { path ->
+                    keys.add(path)
+                    keys.add(android.net.Uri.fromFile(java.io.File(path)).toString())
+                }
+        } else if (value.startsWith("/")) {
+            keys.add(android.net.Uri.fromFile(java.io.File(value)).toString())
+        }
+        return keys.toList()
+    }
+
     suspend fun exportJson(): String {
         val playlists = dao.getPlaylistSummaries().mapNotNull { getPlaylist(it.id) }
         val tags = playlists
@@ -185,6 +219,13 @@ class PlaylistRepository private constructor(
                 instance ?: PlaylistRepository(
                     PlaylistDatabase.getInstance(context).playlistDao()
                 ).also { instance = it }
+            }
+        }
+
+        internal fun resetInstanceForTest() {
+            synchronized(this) {
+                instance = null
+                PlaylistDatabase.resetInstanceForTest()
             }
         }
 

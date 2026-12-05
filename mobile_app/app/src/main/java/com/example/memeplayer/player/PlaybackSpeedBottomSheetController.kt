@@ -9,6 +9,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
@@ -18,14 +19,19 @@ class PlaybackSpeedBottomSheetController(
     private val activity: AppCompatActivity,
     private val triggerButton: MaterialButton,
     initialSpeed: Float,
+    initialPreservePitch: Boolean = true,
     private val onApplySpeed: (Float) -> Unit,
+    private val onTogglePreservePitch: (Boolean) -> Unit = {},
     private val onUserInteraction: () -> Unit,
 ) {
     private var currentSpeed = initialSpeed.coerceIn(MIN_SPEED, MAX_SPEED)
+    private var preservePitch = initialPreservePitch
+    private var isSyncingPitchSwitch = false
     private var dialog: BottomSheetDialog? = null
     private var speedValueText: TextView? = null
     private var speedSeekBar: SeekBar? = null
     private var presetChipGroup: ChipGroup? = null
+    private var preservePitchSwitch: SwitchMaterial? = null
 
     fun bind() {
         triggerButton.setOnClickListener {
@@ -37,6 +43,11 @@ class PlaybackSpeedBottomSheetController(
 
     fun updateSpeed(newSpeed: Float) {
         currentSpeed = newSpeed.coerceIn(MIN_SPEED, MAX_SPEED)
+        syncUi()
+    }
+
+    fun updatePreservePitch(enabled: Boolean) {
+        preservePitch = enabled
         syncUi()
     }
 
@@ -54,6 +65,7 @@ class PlaybackSpeedBottomSheetController(
         speedValueText = view.findViewById(R.id.text_speed_sheet_value)
         speedSeekBar = view.findViewById(R.id.seek_speed_sheet)
         presetChipGroup = view.findViewById(R.id.chip_group_speed_presets)
+        preservePitchSwitch = view.findViewById(R.id.switch_preserve_pitch)
 
         val slowerButton = view.findViewById<MaterialButton>(R.id.button_speed_sheet_slower)
         val resetButton = view.findViewById<MaterialButton>(R.id.button_speed_sheet_reset)
@@ -75,6 +87,13 @@ class PlaybackSpeedBottomSheetController(
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
+
+        preservePitchSwitch?.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingPitchSwitch) return@setOnCheckedChangeListener
+            onUserInteraction()
+            preservePitch = isChecked
+            onTogglePreservePitch(isChecked)
+        }
 
         slowerButton.setOnClickListener {
             onUserInteraction()
@@ -127,6 +146,13 @@ class PlaybackSpeedBottomSheetController(
         triggerButton.text = label
         speedValueText?.text = label
         speedSeekBar?.progress = speedToProgress(currentSpeed)
+        preservePitchSwitch?.let { toggle ->
+            if (toggle.isChecked != preservePitch) {
+                isSyncingPitchSwitch = true
+                toggle.isChecked = preservePitch
+                isSyncingPitchSwitch = false
+            }
+        }
         syncPresetSelection()
     }
 

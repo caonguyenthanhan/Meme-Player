@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [1.10.0] - 2026-12-06 (Pending Owner Acceptance & Device QA)
+
+### Added
+- **GitHub Auto Update:** Kiểm tra bản phát hành ổn định từ GitHub Releases (`releases/latest`) tự động theo chu kỳ 12h khi mở app (`MainActivity`) và thủ công trong Cài đặt (`SettingsFragment`), hiển thị changelog và tiến độ tải. Chặn bản prerelease/draft, APK `-debug`, kiểm tra trùng khớp `packageName`, chống hạ phiên bản (downgrade) và đối chiếu chữ ký SHA-256 trước khi cài đặt qua `FileProvider`.
+- **Delete Video:** Cho phép xóa video kèm hộp thoại xác nhận tại Library, Directory Browser (bao gồm thẻ SD/USB qua SAF khi có quyền ghi) và Player (ẩn đối với stream mạng). Hỗ trợ Android 10 `RecoverableSecurityException`, Android 11+ `MediaStore.createDeleteRequest`, đồng bộ xóa khỏi Room playlist/tags/FTS, `PlaybackHistoryService` và danh sách hiển thị.
+- **Pin Player Panel:** Nút ghim/bỏ ghim (`btn_pin_controls`) ngay trên thanh điều khiển trình phát, lưu trạng thái qua `PlaybackModePreferences`, giữ bảng điều khiển không tự ẩn khi đang ghim trong khi vẫn ưu tiên Screen Lock và PiP.
+- **Audio Pitch Control:** Tùy chọn bật/tắt giữ tông giọng (`pitch = 1.0` vs `pitch = speed`) trong bảng chọn tốc độ và Cài đặt (`switch_preserve_pitch`), áp dụng nhất quán khi đổi video, Hold `L` tăng tốc 2.5x và chuyển sang phát nền (`PlaybackService`).
+- **Full-Height Brightness & Volume Gesture:** Vùng vuốt nửa trái (độ sáng) và nửa phải (âm lượng) phủ toàn bộ chiều cao khả dụng qua `PlayerGestureRootLayout` + `player_gesture_layer` tách riêng khỏi lớp zoom của `playerView`; neo giá trị ban đầu khi `ACTION_DOWN` và khóa mode đang thao tác để chống nhảy giá trị hay xung đột với seekbar, marker overlay, panel playlist và nút khóa màn hình.
+
+### Fixed
+- **Lifecycle & Background Playback:** Sửa race condition recycle bitmap khi export Meme Grid (kèm dismiss `currentAnnotationDialog` trước khi giải phóng bitmap); chặn lỗi chưa khởi tạo `lateinit` ở luồng GIF/`ACTION_SEND` (chuyển hiển thị GIF bằng Glide); xử lý `onNewIntent` (cả `ACTION_VIEW` và `ACTION_SEND` text/stream) và sửa lỗi tự đóng trên `singleTask` khi mở liên kết chia sẻ; hỗ trợ `onConfigurationChanged`; giữ vòng lặp subtitle/A-B Loop sống khi đồng bộ phát nền và hủy callback triệt để trong `onDestroy`; thay `stopService` bằng `PlaybackService.requestStop` (`buildStopIntent`) kèm khôi phục vị trí/tốc độ/pitch/queue khi tạo lại Activity từ nền; chặn handoff nền khi đang chờ dialog xác nhận xóa ở chế độ Audio-Only; thêm guard `Build.VERSION_CODES.Q` cho `MediaStore.RELATIVE_PATH` khi lưu snapshot/Meme Grid; chuẩn hóa multi-touch `ACTION_POINTER_DOWN`/`ACTION_POINTER_UP` tránh nhảy cử chỉ hoặc kích hoạt nhầm long-press.
+- **UI Thread Performance & Refresh:** Đưa tác vụ nạp file phụ đề `.srt` (`SubtitleFileLoader`) và quét danh sách file/MediaStore/SAF trong `DirectoryBrowserActivity` sang `Dispatchers.IO`; chống race coroutine quét thư mục và cập nhật lại breadcrumb; đồng bộ làm mới Library/Home/Browser sau khi xóa video ở màn hình khác.
+- **Auto Update & Delete Video Hardening (AI-r Review):** Xử lý hủy an toàn hộp thoại tiến độ `AppUpdateDialogHelper` bằng `NonCancellable` khi xoay màn hình/đổi tab, hỗ trợ nút Hủy download, kiểm tra `SigningInfo` tương thích khi xoay khóa (rotation) / đa chữ ký (`hasCompatibleSignerUpgrade`), và khôi phục APK/consent xóa video qua Recreation; chuẩn hóa alias URI (`file://`, đường dẫn thô, `MediaStore content://`, `filePath`) khi xóa và đồng bộ dừng `PlaybackService` nếu video đang phát nền bị xóa.
+- **W1-04 Data Integrity & R8:** Bổ sung `-keep` trong `proguard-rules.pro` cho `SavedMoment`, `PlaylistBackupPayload`, `Playlist` và `PlaylistItem`; chuyển `GitHubReleaseParser` sang `com.google.gson.JsonParser`, bổ sung `GsonProguardCompatibilityTest`, `AppUpdateManagerTest` và regression tests (`17` suites, `106/106` unit tests đạt, `lintVitalRelease` & `minifyReleaseWithR8` thành công).
+
 ## [1.9.0] - 2026-08-02
 
 ### Removed

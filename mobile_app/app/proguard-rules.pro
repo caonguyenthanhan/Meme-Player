@@ -55,3 +55,7 @@
 -keep class com.example.memeplayer.core_lib.streaming.StreamHistoryEntry { *; }
 -keep class com.example.memeplayer.core_lib.preview.PlayerPreviewConfig { *; }
 -keep class com.example.memeplayer.DefaultSubtitlePreferencesService$DefaultSubtitleSettings { *; }
+-keep class com.example.memeplayer.moment.SavedMoment { *; }
+-keep class com.example.memeplayer.core_lib.playlist.PlaylistBackupPayload { *; }
+-keep class com.example.memeplayer.models.Playlist { *; }
+-keep class com.example.memeplayer.models.PlaylistItem { *; }

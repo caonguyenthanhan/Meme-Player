@@ -110,4 +110,49 @@
     <string name="manage_storage_permission_desc">Meme Player cần quyền truy cập tất cả các tệp để có thể quét và phát video từ các thư mục ẩn đặc biệt như .gl, .ntx hoặc các thư mục chứa tệp .nomedia.</string>
     <string name="manage_storage_permission_positive">Đi tới Cài đặt</string>
     <string name="manage_storage_permission_negative">Hủy</string>
+
+    <!-- GitHub Release Auto Update -->
+    <string name="settings_app_section">Ứng dụng</string>
+    <string name="settings_check_updates">Kiểm tra cập nhật (GitHub)</string>
+    <string name="settings_version_format">Phiên bản hiện tại: v%1$s</string>
+    <string name="update_available_title">Có bản cập nhật mới v%1$s</string>
+    <string name="update_available_message">Phiên bản hiện tại: v%1$s\nPhiên bản mới: v%2$s\n\nGhi chú phát hành:\n%3$s</string>
+    <string name="update_no_release_notes">Không có ghi chú phát hành.</string>
+    <string name="update_now">Cập nhật ngay</string>
+    <string name="update_later">Để sau</string>
+    <string name="update_skip_version">Bỏ qua bản này</string>
+    <string name="update_downloading_title">Đang tải bản cập nhật</string>
+    <string name="update_downloading_progress">Đang tải APK… %1$d%%</string>
+    <string name="update_up_to_date">Bạn đang dùng phiên bản mới nhất (v%1$s).</string>
+    <string name="update_no_release_found">Chưa có bản phát hành APK nào trên GitHub (hiện tại v%1$s).</string>
+    <string name="update_check_failed">Không thể kiểm tra cập nhật: %1$s</string>
+    <string name="update_download_failed">Tải hoặc cài đặt thất bại: %1$s</string>
+    <string name="update_install_permission_title">Cho phép cài đặt ứng dụng</string>
+    <string name="update_install_permission_message">Cần cấp quyền cài đặt ứng dụng từ nguồn này để tự cập nhật Meme Player.</string>
+    <string name="update_go_to_settings">Đi tới Cài đặt</string>
+    <string name="update_install_permission_denied">Chưa được cấp quyền cài đặt APK.</string>
+    <string name="update_verify_debug_rejected">Từ chối tải bản debug APK.</string>
+    <string name="update_verify_corrupt_apk">File APK tải về không hợp lệ hoặc bị hỏng.</string>
+    <string name="update_verify_package_mismatch">Package ID không khớp (%1$s).</string>
+    <string name="update_verify_downgrade_blocked">Từ chối hạ cấp hoặc cài lại phiên bản cũ (%1$s → %2$s).</string>
+    <string name="update_verify_signature_mismatch">Chữ ký APK không khớp với ứng dụng đang cài (bảo vệ dữ liệu).</string>
+
+    <!-- Video Deletion -->
+    <string name="library_delete_video">Delete video</string>
+    <string name="library_video_more_actions">More actions</string>
+    <string name="browser_action_play">Play</string>
+    <string name="delete_video_title">Delete video</string>
+    <string name="delete_video_message">Permanently delete \"%1$s\" from this device?</string>
+    <string name="delete_video_success">Video deleted.</string>
+    <string name="delete_video_failed">Could not delete video.</string>
+    <string name="delete_video_no_permission">No permission to delete this video.</string>
+    <string name="delete_video_not_found">Video file not found.</string>
+
+    <!-- Player Pin & Pitch Control -->
+    <string name="player_pin_controls">Pin playback panel</string>
+    <string name="player_panel_pinned">Playback panel pinned</string>
+    <string name="player_panel_unpinned">Auto-hide restored</string>
+    <string name="settings_preserve_pitch">Giữ tông giọng khi đổi tốc độ (tắt méo giọng)</string>
+    <string name="player_preserve_pitch_title">Keep voice pitch (anti-distortion)</string>
+    <string name="player_preserve_pitch_desc">ON: keeps original voice pitch (1.0x). OFF: matches pitch to speed to avoid time-stretch artifacts.</string>
 </resources>
