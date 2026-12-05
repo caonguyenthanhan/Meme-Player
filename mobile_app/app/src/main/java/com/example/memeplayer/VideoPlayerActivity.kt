@@ -394,10 +394,10 @@ class VideoPlayerActivity : AppCompatActivity() {
         loadSavedSubtitleSettings()
 
         val initialUri = data
+        val hasExplicitPlaylist = !intent.getStringExtra(PlayerPlaylistResolver.EXTRA_PLAYLIST_JSON).isNullOrBlank()
         playlistResolveJob?.cancel()
         playlistResolveJob = lifecycleScope.launch(Dispatchers.IO) {
-            val resolvedSession = PlayerPlaylistResolver(this@VideoPlayerActivity).resolve(intent, initialUri, playlistAutoplayEnabled)
-            val fallbackSession = if (resolvedSession == null && coldRestoreSnapshot != null && coldRestoreSnapshot.playlistUriStrings.isNotEmpty()) {
+            val resolvedSession = if (!hasExplicitPlaylist && coldRestoreSnapshot != null && coldRestoreSnapshot.playlistUriStrings.isNotEmpty()) {
                 val entries = coldRestoreSnapshot.playlistUriStrings.mapIndexed { idx, uriStr ->
                     PlayerPlaylistEntry(
                         id = uriStr,
@@ -417,13 +417,13 @@ class VideoPlayerActivity : AppCompatActivity() {
                     autoplayEnabled = playlistAutoplayEnabled
                 )
             } else {
-                resolvedSession
+                PlayerPlaylistResolver(this@VideoPlayerActivity).resolve(intent, initialUri, playlistAutoplayEnabled)
             }
             withContext(Dispatchers.Main) {
                 if (isFinishing || isDestroyed || currentVideoUri != initialUri) return@withContext
-                currentPlaylistSession = fallbackSession
+                currentPlaylistSession = resolvedSession
                 if (::playerQueueAdapter.isInitialized) {
-                    playerQueueAdapter.updateData(fallbackSession?.items.orEmpty(), currentVideoUri?.toString())
+                    playerQueueAdapter.updateData(resolvedSession?.items.orEmpty(), currentVideoUri?.toString())
                     bindPlaylistPanel()
                 }
             }
@@ -1561,6 +1561,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             return
         }
         val newUri = extractIncomingMediaUri(intent) ?: return
+        PlaybackService.requestStop(this)
         val incomingMime = intent.type ?: contentResolver.getType(newUri)
         val incomingIsGif = incomingMime == "image/gif" || newUri.toString().lowercase(Locale.ROOT).endsWith(".gif")
         if (!isPlaybackPipelineInitialized || isGifMode != incomingIsGif) {
