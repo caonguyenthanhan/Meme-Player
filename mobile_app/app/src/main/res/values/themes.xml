@@ -1,40 +1,107 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <style name="Base.Theme.MemePlayer" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Base.Theme.MemePlayer" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/primary</item>
         <item name="colorPrimaryContainer">@color/primary_container</item>
         <item name="colorOnPrimary">@color/on_primary</item>
         <item name="colorOnPrimaryContainer">@color/on_primary_container</item>
+        <item name="colorSecondaryContainer">@color/surface_container_high</item>
+        <item name="colorOnSecondaryContainer">@color/primary_container</item>
         <item name="colorSurface">@color/surface</item>
         <item name="colorSurfaceVariant">@color/surface_variant</item>
+        <item name="colorSurfaceContainer">@color/surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/surface_container_high</item>
         <item name="colorOnSurface">@color/on_surface</item>
         <item name="colorOnSurfaceVariant">@color/on_surface_variant</item>
         <item name="colorOutline">@color/outline</item>
         <item name="colorError">@color/error</item>
+        <item name="colorControlActivated">@color/primary</item>
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="elevationOverlayColor">@android:color/transparent</item>
+        <item name="android:textColorPrimary">@color/on_surface</item>
+        <item name="android:textColorSecondary">@color/on_surface_variant</item>
         <item name="android:colorBackground">@color/background</item>
         <item name="android:windowBackground">@color/background</item>
         <item name="android:statusBarColor">@color/background</item>
         <item name="android:navigationBarColor">@color/surface</item>
         <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">false</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.MemePlayer.DarkAlertDialog</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.MemePlayer.DarkAlertDialog</item>
+        <item name="bottomSheetDialogTheme">@style/BottomSheetDialog</item>
+        <item name="popupMenuStyle">@style/Widget.MemePlayer.DarkPopupMenu</item>
+        <item name="android:popupMenuStyle">@style/Widget.MemePlayer.DarkPopupMenu</item>
     </style>
 
     <style name="Theme.MemePlayer" parent="Base.Theme.MemePlayer" />
 
-    <!-- Bottom sheet dialog transparent background -->
-    <style name="BottomSheetDialog" parent="Theme.Material3.DayNight.BottomSheetDialog">
+    <style name="ThemeOverlay.MemePlayer.DarkAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorSurface">@color/dialog_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/dialog_surface</item>
+        <item name="colorSurfaceContainerHighest">@color/dialog_surface</item>
+        <item name="colorOnSurface">@color/on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/on_surface_variant</item>
+        <item name="colorPrimary">@color/primary</item>
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="elevationOverlayColor">@android:color/transparent</item>
+        <item name="android:colorBackground">@color/dialog_surface</item>
+        <item name="android:colorBackgroundFloating">@color/dialog_surface</item>
+        <item name="android:textColorPrimary">@color/on_surface</item>
+        <item name="android:textColorSecondary">@color/on_surface_variant</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/Widget.MemePlayer.DialogBodyText</item>
+        <item name="materialAlertDialogTitleTextStyle">@style/Widget.MemePlayer.DialogTitleText</item>
+        <item name="buttonBarPositiveButtonStyle">@style/Widget.MemePlayer.DialogButton.Primary</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Widget.MemePlayer.DialogButton.Neutral</item>
+        <item name="buttonBarNeutralButtonStyle">@style/Widget.MemePlayer.DialogButton.Neutral</item>
+    </style>
+
+    <style name="Widget.MemePlayer.DialogTitleText" parent="MaterialAlertDialog.Material3.Title.Text">
+        <item name="android:textColor">@color/on_surface</item>
+    </style>
+
+    <style name="Widget.MemePlayer.DialogBodyText" parent="MaterialAlertDialog.Material3.Body.Text">
+        <item name="android:textColor">@color/on_surface_variant</item>
+    </style>
+
+    <style name="Widget.MemePlayer.DialogButton.Primary" parent="Widget.Material3.Button.TextButton.Dialog">
+        <item name="android:textColor">@color/primary_container</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="backgroundTint">@android:color/transparent</item>
+        <item name="rippleColor">#26FFFFFF</item>
+    </style>
+
+    <style name="Widget.MemePlayer.DialogButton.Neutral" parent="Widget.Material3.Button.TextButton.Dialog">
+        <item name="android:textColor">@color/on_surface_variant</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="backgroundTint">@android:color/transparent</item>
+        <item name="rippleColor">#1FFFFFFF</item>
+    </style>
+
+    <style name="Widget.MemePlayer.DarkPopupMenu" parent="Widget.AppCompat.PopupMenu">
+        <item name="android:popupBackground">@drawable/bg_popover_dark</item>
+        <item name="android:textColor">@color/on_surface</item>
+    </style>
+
+    <!-- Bottom sheet dialog dark background -->
+    <style name="BottomSheetDialog" parent="Theme.Material3.Dark.BottomSheetDialog">
+        <item name="colorSurface">@color/dialog_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/dialog_surface</item>
+        <item name="colorOnSurface">@color/on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/on_surface_variant</item>
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorPrimaryContainer">@color/primary_container</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="bottomSheetStyle">@style/AppBottomSheetStyle</item>
     </style>
 
     <style name="AppBottomSheetStyle" parent="Widget.Material3.BottomSheet">
-        <item name="backgroundTint">@color/surface_container_high</item>
+        <item name="backgroundTint">@color/dialog_surface</item>
         <item name="shapeAppearance">@style/ShapeAppearance.BottomSheet</item>
     </style>
 
     <style name="ShapeAppearance.BottomSheet" parent="">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSizeTopLeft">16dp</item>
-        <item name="cornerSizeTopRight">16dp</item>
+        <item name="cornerSizeTopLeft">18dp</item>
+        <item name="cornerSizeTopRight">18dp</item>
         <item name="cornerSizeBottomLeft">0dp</item>
         <item name="cornerSizeBottomRight">0dp</item>
     </style>

@@ -2,13 +2,18 @@ package com.example.memeplayer.core_lib.media
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import com.example.memeplayer.R
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
@@ -48,7 +53,7 @@ class VideoDeleteFlowController(
     }
 
     fun confirmAndDelete(target: VideoDeleteTarget) {
-        AlertDialog.Builder(context)
+        val dialog = MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_MemePlayer_DarkAlertDialog)
             .setTitle(R.string.delete_video_title)
             .setMessage(context.getString(R.string.delete_video_message, target.displayName))
             .setPositiveButton(R.string.library_delete) { _, _ ->
@@ -61,6 +66,17 @@ class VideoDeleteFlowController(
                 onCancelled?.invoke()
             }
             .show()
+
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+            setTextColor(ContextCompat.getColor(context, R.color.error_action))
+            backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.error_surface))
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
+            setTextColor(ContextCompat.getColor(context, R.color.on_surface_variant))
+            backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+            typeface = Typeface.DEFAULT
+        }
     }
 
     fun onConsentResult(resultCode: Int) {

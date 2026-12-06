@@ -77,8 +77,9 @@ import android.text.TextWatcher
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import android.graphics.drawable.ColorDrawable
+import android.widget.PopupWindow
 import com.example.memeplayer.DefaultSubtitlePreferencesService.DefaultSubtitleSettings
-import androidx.appcompat.widget.PopupMenu
 import com.example.memeplayer.core_lib.preview.PreviewBitmapResult
 import com.example.memeplayer.core_lib.preview.TimelinePreviewController
 import com.example.memeplayer.adapters.PlayerQueueAdapter
@@ -171,6 +172,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var currentAnnotationDialog: android.app.Dialog? = null
     private var isDeleteConsentPending: Boolean = false
     private var wasMultiTouch: Boolean = false
+    private var activeMoreMenuPopup: PopupWindow? = null
     private lateinit var deleteFlowController: VideoDeleteFlowController
     private val deleteConsentLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -675,10 +677,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             player?.let { p ->
                 if (p.isPlaying) {
                     p.pause()
-                    btnPlayPause.setImageDrawable(androidx.core.content.ContextCompat.getDrawable(this, android.R.drawable.ic_media_play))
+                    btnPlayPause.setImageDrawable(ContextCompat.getDrawable(this, R.drawable.ic_player_play))
                 } else {
                     p.play()
-                    btnPlayPause.setImageDrawable(androidx.core.content.ContextCompat.getDrawable(this, android.R.drawable.ic_media_pause))
+                    btnPlayPause.setImageDrawable(ContextCompat.getDrawable(this, R.drawable.ic_player_pause))
                 }
             }
             resetAutoHideTimer()
@@ -733,78 +735,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         btnMore.setOnClickListener { anchor ->
-            val popup = PopupMenu(this, anchor)
-            popup.menuInflater.inflate(R.menu.player_more_menu, popup.menu)
-            val canDeleteCurrent = currentVideoUri != null && !StreamUrlValidator.isNetworkUri(currentVideoUri!!)
-            popup.menu.findItem(R.id.action_delete_video)?.isVisible = canDeleteCurrent
-            popup.setOnMenuItemClickListener { item ->
-                when (item.itemId) {
-                    R.id.action_subtitle_pick -> {
-                        try {
-                            pickSubtitle.launch(arrayOf("application/x-subrip", "text/*", "*/*"))
-                        } catch (_: ActivityNotFoundException) {
-                            pickSubtitleFallback.launch("*/*")
-                        }
-                        resetAutoHideTimer()
-                        true
-                    }
-                    R.id.action_subtitle_style -> {
-                        showSubtitleEditor()
-                        resetAutoHideTimer()
-                        true
-                    }
-                    R.id.action_subtitle_defaults -> {
-                        startActivity(Intent(this, DefaultSubtitleSettingsActivity::class.java))
-                        resetAutoHideTimer()
-                        true
-                    }
-                    R.id.action_rotate -> {
-                        toggleOrientation()
-                        resetAutoHideTimer()
-                        true
-                    }
-                    R.id.action_previous_video -> {
-                        playPreviousVideo()
-                        resetAutoHideTimer()
-                        true
-                    }
-                    R.id.action_next_video -> {
-                        playNextVideo()
-                        resetAutoHideTimer()
-                        true
-                    }
-                    R.id.action_transcript -> {
-                        showTranscriptDrawer()
-                        resetAutoHideTimer()
-                        true
-                    }
-                    R.id.action_save_moment -> {
-                        promptSaveActiveMoment()
-                        resetAutoHideTimer()
-                        true
-                    }
-                    R.id.action_view_moments -> {
-                        showSavedMomentsDialog()
-                        resetAutoHideTimer()
-                        true
-                    }
-                    R.id.action_create_meme_grid -> {
-                        showMemeGridComposerDialog()
-                        resetAutoHideTimer()
-                        true
-                    }
-                    R.id.action_pip -> {
-                        enterPipMode()
-                        true
-                    }
-                    R.id.action_delete_video -> {
-                        promptDeleteCurrentVideo()
-                        true
-                    }
-                    else -> false
-                }
-            }
-            popup.show()
+            showPlayerMoreMenu(anchor, pickSubtitle, pickSubtitleFallback)
             resetAutoHideTimer()
         }
 
@@ -1115,6 +1046,8 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private fun lockScreen() {
         isScreenLocked = true
+        activeMoreMenuPopup?.dismiss()
+        activeMoreMenuPopup = null
         lastScreenLockTapAt = 0L
         hideControls()
         findViewById<View>(R.id.brightness_indicator).visibility = View.GONE
@@ -1342,9 +1275,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     val btnPlayPause = findViewById<FloatingActionButton>(R.id.btn_play_pause)
                     if (isPlaying) {
-                        btnPlayPause.setImageDrawable(ContextCompat.getDrawable(this@VideoPlayerActivity, android.R.drawable.ic_media_pause))
+                        btnPlayPause.setImageDrawable(ContextCompat.getDrawable(this@VideoPlayerActivity, R.drawable.ic_player_pause))
                     } else {
-                        btnPlayPause.setImageDrawable(ContextCompat.getDrawable(this@VideoPlayerActivity, android.R.drawable.ic_media_play))
+                        btnPlayPause.setImageDrawable(ContextCompat.getDrawable(this@VideoPlayerActivity, R.drawable.ic_player_play))
                     }
                 }
 
@@ -1393,6 +1326,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         currentMomentsDialog?.dismiss()
         currentAnnotationDialog?.dismiss()
         currentAnnotationDialog = null
+        activeMoreMenuPopup?.dismiss()
+        activeMoreMenuPopup = null
         currentMemeGridDialog?.dismiss()
         currentMemeGridDialog = null
         releaseMemeGridBitmaps()
@@ -1491,6 +1426,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         currentMomentsDialog = null
         currentAnnotationDialog?.dismiss()
         currentAnnotationDialog = null
+        activeMoreMenuPopup?.dismiss()
+        activeMoreMenuPopup = null
         currentMemeGridDialog?.dismiss()
         currentMemeGridDialog = null
         releaseMemeGridBitmaps()
@@ -1777,6 +1714,8 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         currentAnnotationDialog?.dismiss()
         currentAnnotationDialog = null
+        activeMoreMenuPopup?.dismiss()
+        activeMoreMenuPopup = null
         currentMemeGridDialog?.dismiss()
         currentMemeGridDialog = null
         releaseMemeGridBitmaps()
@@ -2550,6 +2489,8 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private fun enterPipMode() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            activeMoreMenuPopup?.dismiss()
+            activeMoreMenuPopup = null
             setupPipMode()
             val aspect = if (playerView.width > 0 && playerView.height > 0) {
                 Rational(playerView.width, playerView.height)
@@ -3724,9 +3665,72 @@ class VideoPlayerActivity : AppCompatActivity() {
         btnPinControls.setImageResource(if (isControlsPinned) R.drawable.ic_pin else R.drawable.ic_pin_off)
         val tintColor = ContextCompat.getColor(
             this,
-            if (isControlsPinned) R.color.primary_container else R.color.on_surface
+            if (isControlsPinned) R.color.primary_container else R.color.white
         )
         btnPinControls.setColorFilter(tintColor)
+    }
+
+    private fun showPlayerMoreMenu(
+        anchor: View,
+        pickSubtitle: androidx.activity.result.ActivityResultLauncher<Array<String>>,
+        pickSubtitleFallback: androidx.activity.result.ActivityResultLauncher<String>
+    ) {
+        activeMoreMenuPopup?.dismiss()
+        val contentView = layoutInflater.inflate(R.layout.popup_player_more_menu, null, false)
+        val canDeleteCurrent = currentVideoUri != null && !StreamUrlValidator.isNetworkUri(currentVideoUri!!)
+        contentView.findViewById<View>(R.id.menu_delete_divider).visibility = if (canDeleteCurrent) View.VISIBLE else View.GONE
+        contentView.findViewById<View>(R.id.menu_action_delete_video).visibility = if (canDeleteCurrent) View.VISIBLE else View.GONE
+
+        val widthPx = dpToPx(276)
+        contentView.measure(
+            View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(resources.displayMetrics.heightPixels - dpToPx(88), View.MeasureSpec.AT_MOST)
+        )
+        val maxHeightPx = (resources.displayMetrics.heightPixels - dpToPx(84)).coerceAtLeast(dpToPx(200))
+        val popupHeight = contentView.measuredHeight.coerceAtMost(maxHeightPx)
+
+        val popup = PopupWindow(contentView, widthPx, popupHeight, true).apply {
+            isOutsideTouchable = true
+            elevation = dpToPx(12).toFloat()
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setOnDismissListener {
+                if (activeMoreMenuPopup === this) activeMoreMenuPopup = null
+            }
+        }
+        activeMoreMenuPopup = popup
+
+        fun bindAction(viewId: Int, resetTimer: Boolean = true, action: () -> Unit) {
+            contentView.findViewById<View>(viewId)?.setOnClickListener {
+                popup.dismiss()
+                action()
+                if (resetTimer) resetAutoHideTimer()
+            }
+        }
+
+        bindAction(R.id.menu_action_prev) { playPreviousVideo() }
+        bindAction(R.id.menu_action_next) { playNextVideo() }
+        bindAction(R.id.menu_action_rotate) { toggleOrientation() }
+        bindAction(R.id.menu_action_pip, resetTimer = false) { enterPipMode() }
+        bindAction(R.id.menu_action_sub_pick) {
+            try {
+                pickSubtitle.launch(arrayOf("application/x-subrip", "text/*", "*/*"))
+            } catch (_: ActivityNotFoundException) {
+                pickSubtitleFallback.launch("*/*")
+            }
+        }
+        bindAction(R.id.menu_action_sub_style) { showSubtitleEditor() }
+        bindAction(R.id.menu_action_sub_defaults) {
+            startActivity(Intent(this, DefaultSubtitleSettingsActivity::class.java))
+        }
+        bindAction(R.id.menu_action_transcript) { showTranscriptDrawer() }
+        bindAction(R.id.menu_action_save_moment) { promptSaveActiveMoment() }
+        bindAction(R.id.menu_action_view_moments) { showSavedMomentsDialog() }
+        bindAction(R.id.menu_action_meme_grid) { showMemeGridComposerDialog() }
+        bindAction(R.id.menu_action_delete_video, resetTimer = false) { promptDeleteCurrentVideo() }
+
+        val xOff = -(widthPx - anchor.width + dpToPx(4))
+        val yOff = dpToPx(6)
+        popup.showAsDropDown(anchor, xOff, yOff)
     }
 
     private fun promptDeleteCurrentVideo() {

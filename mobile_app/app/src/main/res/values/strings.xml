@@ -152,7 +152,25 @@
     <string name="player_pin_controls">Pin playback panel</string>
     <string name="player_panel_pinned">Playback panel pinned</string>
     <string name="player_panel_unpinned">Auto-hide restored</string>
-    <string name="settings_preserve_pitch">Giữ tông giọng khi đổi tốc độ (tắt méo giọng)</string>
-    <string name="player_preserve_pitch_title">Keep voice pitch (anti-distortion)</string>
-    <string name="player_preserve_pitch_desc">ON: keeps original voice pitch (1.0x). OFF: matches pitch to speed to avoid time-stretch artifacts.</string>
+    <string name="settings_preserve_pitch">Preserve voice pitch</string>
+    <string name="settings_preserve_pitch_desc">Keeps natural voice tone across playback speeds</string>
+    <string name="player_preserve_pitch_title">Preserve voice pitch</string>
+    <string name="player_preserve_pitch_desc">ON: keeps original voice tone. OFF: matches pitch to speed.</string>
+
+    <!-- More Menu Groups & Items -->
+    <string name="menu_group_playback_view">Playback &amp; Screen</string>
+    <string name="menu_group_subtitles">Subtitles &amp; Transcript</string>
+    <string name="menu_group_moments_meme">Moments &amp; Meme</string>
+    <string name="menu_action_prev">Previous</string>
+    <string name="menu_action_next">Next</string>
+    <string name="menu_action_rotate">Rotate</string>
+    <string name="menu_action_pip">PiP</string>
+    <string name="menu_action_sub_pick">Pick File</string>
+    <string name="menu_action_sub_style">Edit Style</string>
+    <string name="menu_action_sub_defaults">Defaults</string>
+    <string name="menu_action_transcript">Transcript (T)</string>
+    <string name="menu_action_save_moment">Save Moment</string>
+    <string name="menu_action_view_moments">Saved Moments</string>
+    <string name="menu_action_meme_grid">Create 3-Frame Meme (Shift+S)</string>
+    <string name="menu_action_delete_video">Delete Video</string>
 </resources>

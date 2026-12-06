@@ -15,6 +15,7 @@
             android:layout_height="wrap_content"
             android:text="@string/settings_appearance"
             android:textAppearance="?attr/textAppearanceHeadline6"
+            android:textColor="@color/on_surface"
             android:layout_marginBottom="8dp" />
 
         <com.google.android.material.card.MaterialCardView
@@ -37,7 +38,8 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="@string/settings_dark_mode" />
+                        android:text="@string/settings_dark_mode"
+                        android:textColor="@color/on_surface" />
 
                     <Switch
                         android:id="@+id/switch_dark_mode"
@@ -53,6 +55,7 @@
             android:layout_height="wrap_content"
             android:text="@string/settings_plugins"
             android:textAppearance="?attr/textAppearanceHeadline6"
+            android:textColor="@color/on_surface"
             android:layout_marginBottom="8dp" />
 
         <com.google.android.material.card.MaterialCardView
@@ -75,7 +78,8 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="@string/settings_auto_subtitle" />
+                        android:text="@string/settings_auto_subtitle"
+                        android:textColor="@color/on_surface" />
 
                     <Switch
                         android:id="@+id/switch_auto_subtitle"
@@ -98,7 +102,8 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="@string/settings_video_enhancer" />
+                        android:text="@string/settings_video_enhancer"
+                        android:textColor="@color/on_surface" />
 
                     <Switch
                         android:id="@+id/switch_video_enhancer"
@@ -121,7 +126,8 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="@string/settings_audio_enhancer" />
+                        android:text="@string/settings_audio_enhancer"
+                        android:textColor="@color/on_surface" />
 
                     <Switch
                         android:id="@+id/switch_audio_enhancer"
@@ -144,7 +150,8 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="@string/settings_audio_only" />
+                        android:text="@string/settings_audio_only"
+                        android:textColor="@color/on_surface" />
 
                     <Switch
                         android:id="@+id/switch_audio_only"
@@ -160,14 +167,31 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:padding="16dp">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="@string/settings_preserve_pitch" />
+                        android:orientation="vertical"
+                        android:paddingEnd="12dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/settings_preserve_pitch"
+                            android:textColor="@color/on_surface" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="@string/settings_preserve_pitch_desc"
+                            android:textColor="@color/on_surface_variant"
+                            android:textSize="12sp" />
+                    </LinearLayout>
 
                     <Switch
                         android:id="@+id/switch_preserve_pitch"
@@ -183,6 +207,7 @@
             android:layout_height="wrap_content"
             android:text="@string/settings_storage"
             android:textAppearance="?attr/textAppearanceHeadline6"
+            android:textColor="@color/on_surface"
             android:layout_marginBottom="8dp" />
 
         <com.google.android.material.card.MaterialCardView
@@ -217,7 +242,8 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="16dp"
                         android:layout_weight="1"
-                        android:text="@string/settings_clear_cache" />
+                        android:text="@string/settings_clear_cache"
+                        android:textColor="@color/on_surface" />
 
                     <ImageView
                         android:layout_width="18dp"
@@ -253,7 +279,8 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="16dp"
                         android:layout_weight="1"
-                        android:text="@string/settings_user_guide" />
+                        android:text="@string/settings_user_guide"
+                        android:textColor="@color/on_surface" />
 
                     <ImageView
                         android:layout_width="18dp"
@@ -270,6 +297,7 @@
             android:layout_height="wrap_content"
             android:text="@string/settings_app_section"
             android:textAppearance="?attr/textAppearanceHeadline6"
+            android:textColor="@color/on_surface"
             android:layout_marginBottom="8dp" />
 
         <com.google.android.material.card.MaterialCardView
@@ -304,7 +332,8 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="@string/settings_check_updates" />
+                        android:text="@string/settings_check_updates"
+                        android:textColor="@color/on_surface" />
 
                     <TextView
                         android:id="@+id/text_app_version"

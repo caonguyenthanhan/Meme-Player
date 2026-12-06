@@ -164,9 +164,9 @@ class SettingsFragment : Fragment() {
         preservePitchSwitch.setOnCheckedChangeListener { _, isChecked ->
             playbackModePreferences.setPreservePitchEnabled(isChecked)
             val message = if (isChecked) {
-                "Giữ tông giọng khi đổi tốc độ (pitch = 1.0)"
+                "Preserve voice pitch: giữ nguyên tông giọng"
             } else {
-                "Đồng bộ cao độ theo tốc độ (tránh méo time-stretch)"
+                "Cao độ thay đổi theo tốc độ phát"
             }
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }

@@ -36,12 +36,22 @@
     <color name="secondary_fixed_dim">#e9c400</color>
     <color name="secondary_container">#ffdb3c</color>
 
-    <!-- Error -->
+    <!-- Error & Semantic Destructive -->
     <color name="error">#ffb4ab</color>
     <color name="error_container">#93000a</color>
+    <color name="error_action">#FFFF5C5C</color>
+    <color name="error_surface">#FF2B181A</color>
+    <color name="error_stroke">#73FF5C5C</color>
 
-    <!-- Glass border -->
-    <color name="glass_border">#3A3A3A</color>
+    <!-- Player & Dialog High-Contrast Surfaces -->
+    <color name="glass_border">#4DFFFFFF</color>
+    <color name="player_deck_surface">#E616181A</color>
+    <color name="player_deck_stroke">#52FFFFFF</color>
+    <color name="player_pill_fill">#FF26292D</color>
+    <color name="player_pill_stroke">#FF545A60</color>
+    <color name="player_track_inactive">#66FFFFFF</color>
+    <color name="dialog_surface">#FF222426</color>
+    <color name="menu_tile_surface">#FF2C2F32</color>
 
     <!-- Legacy - kept for compatibility -->
     <color name="primary_color">#00e471</color>
