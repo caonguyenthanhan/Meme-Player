@@ -223,6 +223,54 @@ class DiscoveryEngineV1110Test {
     }
 
     @Test
+    fun playlistImportJson_rollsBackTransactionAtomicallyOnMidImportFailure() = runBlocking {
+        val repo = PlaylistRepository.getInstance(context)
+        val original = com.example.memeplayer.models.Playlist(
+            id = "pl-original",
+            name = "Original Favorites",
+            items = listOf(
+                com.example.memeplayer.models.PlaylistItem(
+                    videoUri = "file:///movies/orig.mp4",
+                    displayName = "orig.mp4",
+                    filePath = "/movies/orig.mp4",
+                    addedAt = 1_000L,
+                    sortOrder = 0
+                )
+            ),
+            createdAt = 1_000L
+        )
+        repo.savePlaylist(original)
+        repo.saveTags("file:///movies/orig.mp4", listOf("#keep"))
+
+        // Second playlist entry is malformed (null fields) -> throws AFTER wipe & 1st playlist insert inside transaction
+        val partialBadJson = """
+            {
+              "playlists": [
+                {"id":"pl-new","name":"Should Rollback","items":[],"createdAt":2000},
+                {"id":null,"name":null,"items":null,"createdAt":2000}
+              ],
+              "tagsByVideo": {}
+            }
+        """.trimIndent()
+
+        var failed = false
+        try {
+            repo.importJson(partialBadJson)
+        } catch (_: IllegalArgumentException) {
+            failed = true
+        }
+        assertTrue("Expected mid-import failure to throw IllegalArgumentException", failed)
+
+        // Verify Room rolled back the entire transaction: original playlist & tags remain intact, pl-new absent
+        val restored = repo.getPlaylist("pl-original")
+        assertTrue("Expected original playlist to survive rollback", restored != null)
+        assertEquals("Original Favorites", restored!!.name)
+        assertEquals(1, restored.items.size)
+        assertNull("Expected partial pl-new to be rolled back", repo.getPlaylist("pl-new"))
+        assertEquals(listOf("#keep"), repo.getTagsForVideo("file:///movies/orig.mp4"))
+    }
+
+    @Test
     fun holdToSlow_separatesCenterZoneFromEdgeGestures_andPreventsNestedOverwrite() {
         val width = 1080
         // Left 30% (edge hold -3s / left brightness) -> NOT center zone

@@ -1,13 +1,15 @@
 package com.example.memeplayer.core_lib.playlist
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.example.memeplayer.models.Playlist
 import com.example.memeplayer.models.PlaylistItem
 import com.google.gson.Gson
 import java.text.Normalizer
 
 class PlaylistRepository private constructor(
-    private val dao: PlaylistDao
+    private val database: PlaylistDatabase,
+    private val dao: PlaylistDao = database.playlistDao()
 ) {
     suspend fun savePlaylist(playlist: Playlist) {
         dao.upsertPlaylist(
@@ -173,16 +175,26 @@ class PlaylistRepository private constructor(
         if (payload.playlists == null || payload.tagsByVideo == null) {
             throw IllegalArgumentException("Backup JSON missing playlists or tagsByVideo")
         }
-        dao.deleteAllPlaylistItems()
-        dao.deleteAllVideoTags()
-        dao.deleteAllPlaylistSearch()
-        dao.deleteAllPlaylists()
+        database.withTransaction {
+            dao.deleteAllPlaylistItems()
+            dao.deleteAllVideoTags()
+            dao.deleteAllPlaylistSearch()
+            dao.deleteAllPlaylists()
 
-        payload.playlists.forEach { playlist ->
-            savePlaylist(playlist)
-        }
-        payload.tagsByVideo.forEach { (videoUri, tags) ->
-            saveTags(videoUri, tags)
+            payload.playlists.forEach { playlist ->
+                @Suppress("SENSELESS_COMPARISON")
+                if (playlist == null || playlist.id == null || playlist.name == null || playlist.items == null) {
+                    throw IllegalArgumentException("Backup JSON contains malformed playlist entry")
+                }
+                savePlaylist(playlist)
+            }
+            payload.tagsByVideo.forEach { (videoUri, tags) ->
+                @Suppress("SENSELESS_COMPARISON")
+                if (videoUri == null || tags == null) {
+                    throw IllegalArgumentException("Backup JSON contains malformed tag entry")
+                }
+                saveTags(videoUri, tags)
+            }
         }
     }
 
@@ -222,7 +234,7 @@ class PlaylistRepository private constructor(
         fun getInstance(context: Context): PlaylistRepository {
             return instance ?: synchronized(this) {
                 instance ?: PlaylistRepository(
-                    PlaylistDatabase.getInstance(context).playlistDao()
+                    PlaylistDatabase.getInstance(context)
                 ).also { instance = it }
             }
         }

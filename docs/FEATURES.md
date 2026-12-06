@@ -79,4 +79,4 @@
 |---|---|---|---|
 | `INF-01` | **Signing Baseline & Windows DPAPI Vault** | `IMPLEMENTED` | Locked `PKCS12 RSA-2048` (`786be84f...2b75`), zero plaintext in Git/docs, portable AES backup (`.agent/tools/signing_keystore_manager.ps1`, `RELEASE_BASELINE.md`). |
 | `INF-02` | **Automated Release & Verification Pipeline** | `IMPLEMENTED` | `run_release_pipeline.ps1`, `build_signed_release.ps1`, `publish_github_release.ps1` (enforces clean tree, R8/10-model DEX check, `aapt2`/`apksigner`, `-PreviousApkPath` cert match, `-OwnerAccepted` gate). |
-| `INF-03` | **Automated Test Suite** | `IMPLEMENTED` | `18` unit test suites (`117` JVM/Robolectric tests including `DiscoveryEngineV1110Test`) + `5` preserved Robolectric E2E tests (`.agent/qa/1.10.0-e2e/`). |
+| `INF-03` | **Automated Test Suite** | `IMPLEMENTED` | `18` unit test suites (`118` JVM/Robolectric tests including `DiscoveryEngineV1110Test`) + `5` preserved Robolectric E2E tests (`.agent/qa/1.10.0-e2e/`). |
