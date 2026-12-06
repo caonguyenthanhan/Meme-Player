@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [1.10.1] - 2026-12-06
+
+### Changed
+- **Auto Update Verification Release:** Tăng phiên bản từ `1.10.0` (`versionCode = 14`) lên `1.10.1` (`versionCode = 15`) với cùng Signing Baseline (`786be84f...2b75`) để cô lập và kiểm chứng chu trình GitHub Auto Update end-to-end; không thay đổi tính năng hay logic ứng dụng.
+
 ## [1.10.0] - 2026-12-06 (Pending Owner Acceptance & Device QA)
 
 ### Added

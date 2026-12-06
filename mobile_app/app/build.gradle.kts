@@ -33,8 +33,8 @@ android {
         applicationId = "com.lightking.memeplayer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.10.0"
+        versionCode = 15
+        versionName = "1.10.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
