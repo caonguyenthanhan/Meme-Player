@@ -370,7 +370,7 @@
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="center_horizontal"
+                    android:layout_gravity="start"
                     android:background="@drawable/bg_glass_rounded"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
@@ -560,7 +560,7 @@
                 </LinearLayout>
             </HorizontalScrollView>
 
-            <!-- Minimal Explorer Bar (shown only when Minimal Explorer Mode is enabled) -->
+            <!-- Minimal Explorer Strip (shown above core playback controls when Minimal Explorer Mode is enabled) -->
             <LinearLayout
                 android:id="@+id/minimal_explorer_bar"
                 android:layout_width="wrap_content"
@@ -575,91 +575,40 @@
                 android:visibility="gone">
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btn_min_back"
+                    android:id="@+id/btn_min_random"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
+                    android:layout_height="32dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:minWidth="42dp"
-                    android:paddingHorizontal="8dp"
-                    android:text="-10s"
-                    android:textAllCaps="false"
-                    android:textColor="@color/white"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    app:backgroundTint="@color/player_pill_fill"
-                    app:cornerRadius="10dp"
-                    app:strokeColor="@color/player_pill_stroke"
-                    app:strokeWidth="1dp" />
-
-                <ImageButton
-                    android:id="@+id/btn_min_play_pause"
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
-                    android:layout_marginHorizontal="8dp"
-                    android:background="@drawable/bg_icon_button"
-                    android:contentDescription="Play/Pause"
-                    android:padding="8dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_player_pause"
-                    app:tint="@color/primary_container" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btn_min_forward"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="42dp"
-                    android:paddingHorizontal="8dp"
-                    android:text="+10s"
-                    android:textAllCaps="false"
-                    android:textColor="@color/white"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    app:backgroundTint="@color/player_pill_fill"
-                    app:cornerRadius="10dp"
-                    app:strokeColor="@color/player_pill_stroke"
-                    app:strokeWidth="1dp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btn_min_next"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:layout_marginStart="6dp"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minWidth="44dp"
-                    android:paddingHorizontal="8dp"
-                    android:text="Next"
+                    android:minWidth="64dp"
+                    android:paddingHorizontal="12dp"
+                    android:text="Random"
                     android:textAllCaps="false"
                     android:textColor="@color/primary_fixed"
                     android:textSize="11sp"
                     android:textStyle="bold"
                     app:backgroundTint="@color/player_pill_fill"
-                    app:cornerRadius="10dp"
-                    app:strokeColor="@color/player_pill_stroke"
+                    app:cornerRadius="16dp"
+                    app:strokeColor="#8000FF7F"
                     app:strokeWidth="1dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_min_random_pos"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
+                    android:layout_height="32dp"
                     android:layout_marginStart="6dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:minWidth="44dp"
-                    android:paddingHorizontal="8dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="10dp"
                     android:text="Jump"
                     android:textAllCaps="false"
                     android:textColor="@color/white"
                     android:textSize="11sp"
                     app:backgroundTint="@color/player_pill_fill"
-                    app:cornerRadius="10dp"
+                    app:cornerRadius="16dp"
                     app:strokeColor="@color/player_pill_stroke"
                     app:strokeWidth="1dp" />
 
@@ -667,18 +616,37 @@
                     android:id="@+id/btn_min_undo"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
+                    android:layout_height="32dp"
                     android:layout_marginStart="6dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:minWidth="44dp"
-                    android:paddingHorizontal="8dp"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="10dp"
                     android:text="Undo"
                     android:textAllCaps="false"
                     android:textColor="@color/on_surface_variant"
                     android:textSize="11sp"
                     app:backgroundTint="@color/player_pill_fill"
-                    app:cornerRadius="10dp"
+                    app:cornerRadius="16dp"
+                    app:strokeColor="@color/player_pill_stroke"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_min_exit"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginStart="6dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="44dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="Exit"
+                    android:textAllCaps="false"
+                    android:textColor="@color/on_surface_variant"
+                    android:textSize="11sp"
+                    app:backgroundTint="@color/player_pill_fill"
+                    app:cornerRadius="16dp"
                     app:strokeColor="@color/player_pill_stroke"
                     app:strokeWidth="1dp" />
             </LinearLayout>

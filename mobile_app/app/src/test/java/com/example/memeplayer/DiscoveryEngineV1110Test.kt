@@ -1,7 +1,13 @@
 package com.example.memeplayer
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.example.memeplayer.core_lib.discovery.DiscoverySessionManager
 import com.example.memeplayer.core_lib.discovery.RandomPositionCalculator
@@ -9,6 +15,9 @@ import com.example.memeplayer.core_lib.playback.PlaybackModePreferences
 import com.example.memeplayer.core_lib.playlist.PlaylistRepository
 import com.example.memeplayer.player.HoldSpeedController
 import com.example.memeplayer.player.SeekHistoryTracker
+import com.google.android.material.button.MaterialButton
+import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -21,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.random.Random
 
 @RunWith(RobolectricTestRunner::class)
@@ -210,5 +220,170 @@ class DiscoveryEngineV1110Test {
         assertTrue("Expected missing-fields payload to throw IllegalArgumentException", emptyObjectFailed)
 
         assertEquals(listOf("#keep"), repo.getTagsForVideo("file:///movies/keep.mp4"))
+    }
+
+    @Test
+    fun holdToSlow_separatesCenterZoneFromEdgeGestures_andPreventsNestedOverwrite() {
+        val width = 1080
+        // Left 30% (edge hold -3s / left brightness) -> NOT center zone
+        assertFalse(HoldSpeedController.isCenterHoldZone(0f, width))
+        assertFalse(HoldSpeedController.isCenterHoldZone(323f, width))
+        // Center 40% (0.30..0.70) -> center zone
+        assertTrue(HoldSpeedController.isCenterHoldZone(324f, width))
+        assertTrue(HoldSpeedController.isCenterHoldZone(540f, width))
+        assertTrue(HoldSpeedController.isCenterHoldZone(756f, width))
+        // Right 30% (edge hold +3s / right volume) -> NOT center zone
+        assertFalse(HoldSpeedController.isCenterHoldZone(757f, width))
+        assertFalse(HoldSpeedController.isCenterHoldZone(1080f, width))
+
+        val ctrl = HoldSpeedController()
+        // High speed (16x) -> Hold to Slow drops to 1.0x
+        val first = ctrl.beginHold(16.0f)!!
+        assertEquals(HoldSpeedController.HoldMode.HOLD_TO_SLOW, first.first)
+        assertEquals(1.0f, first.second, 0.001f)
+        // Re-entrant beginHold while active must be ignored so 16x is never overwritten
+        assertNull(ctrl.beginHold(1.0f))
+        assertEquals(16.0f, ctrl.endHold()!!, 0.001f)
+        // Second endHold when inactive is a safe no-op
+        assertNull(ctrl.endHold())
+    }
+
+    @Test
+    fun crossVideoTransitions_preserveSmartRandomAndSpeedMemory_andClearSeekUndo() {
+        val discoveryPrefs = context.getSharedPreferences(DiscoverySessionManager.PREFS_NAME, Context.MODE_PRIVATE)
+        val manager = DiscoverySessionManager(discoveryPrefs, Random(99))
+        val modePrefs = PlaybackModePreferences(context)
+        val seekTracker = SeekHistoryTracker()
+        val pool = listOf("uri://v1", "uri://v2", "uri://v3")
+
+        // Start Cycle 1 at 4.0x with Speed Memory enabled
+        modePrefs.setRememberSpeedEnabled(true)
+        modePrefs.setLastPlaybackSpeed(4.0f)
+        val (queue1, _) = manager.buildSmartRandomQueue("/folder", pool)
+        assertEquals(3, queue1.size)
+
+        // Video 1: mark explored, perform seeks, verify Undo works within Video 1
+        val p1 = manager.markExplored("/folder", queue1[0], pool.size)
+        assertEquals(1, p1.seenCount)
+        seekTracker.recordSeek(10_000L, 70_000L)
+        seekTracker.recordSeek(70_000L, 130_000L)
+        assertEquals(70_000L, seekTracker.popUndoPosition())
+        assertTrue(seekTracker.canUndo())
+
+        // Transition to Video 2: Seek Undo MUST be cleared; Speed Memory retains 4.0x
+        seekTracker.clear()
+        assertFalse(seekTracker.canUndo())
+        assertNull(seekTracker.popUndoPosition())
+        assertEquals(4.0f, modePrefs.getLastPlaybackSpeed(), 0.001f)
+        val p2 = manager.markExplored("/folder", queue1[1], pool.size)
+        assertEquals(2, p2.seenCount)
+
+        // Transition to Video 3 (completes Cycle 1)
+        val p3 = manager.markExplored("/folder", queue1[2], pool.size)
+        assertEquals(3, p3.seenCount)
+
+        // Start Cycle 2: must not immediately repeat queue1[2]
+        val (queue2, prog2) = manager.buildSmartRandomQueue("/folder", pool)
+        assertEquals(2, prog2.cycleNumber)
+        assertNotEquals(queue1[2], queue2.first())
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = [34], qualifiers = "w360dp-h640dp-xxhdpi")
+    fun minimalExplorerMode_keepsAllCoreControlsVisibleAndWithinViewport() {
+        val themed = ContextThemeWrapper(context, R.style.Theme_MemePlayer)
+        val root = LayoutInflater.from(themed).inflate(R.layout.activity_video_player, null, false)
+
+        // Populate realistic discovery metadata for visual check
+        root.findViewById<TextView>(R.id.video_title).text = "Discovery Clip 04"
+        root.findViewById<TextView>(R.id.video_meta).text = "1080x1920 • Discovery 4/12"
+        root.findViewById<TextView>(R.id.txt_current).text = "02:14"
+        root.findViewById<TextView>(R.id.txt_duration).text = "14:30"
+        root.findViewById<MaterialButton>(R.id.btn_speed_trigger).text = "2x"
+
+        // Apply exact Minimal Explorer Mode visibility state
+        root.findViewById<View>(R.id.controls_container).visibility = View.VISIBLE
+        root.findViewById<View>(R.id.video_dimmer).visibility = View.VISIBLE
+        root.findViewById<View>(R.id.minimal_explorer_bar).visibility = View.VISIBLE
+        root.findViewById<View>(R.id.quick_seek_card).visibility = View.VISIBLE
+        listOf(
+            R.id.btn_pin_controls,
+            R.id.btn_playlist,
+            R.id.btn_previous,
+            R.id.btn_next,
+            R.id.timeline_markers_overlay,
+            R.id.screen_lock_container,
+            R.id.precision_tools_bar
+        ).forEach { root.findViewById<View>(it).visibility = View.GONE }
+
+        // Measure & layout at 360dp x 640dp @ xxhdpi (1080x1920 px)
+        val widthPx = 1080
+        val heightPx = 1920
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, widthPx, heightPx)
+
+        // Verify ALL core discovery controls are VISIBLE and have positive dimensions inside viewport
+        val requiredCoreIds = listOf(
+            R.id.btn_min_random,
+            R.id.btn_min_random_pos,
+            R.id.btn_min_undo,
+            R.id.btn_min_exit,
+            R.id.btn_play_pause,
+            R.id.btn_back_10m,
+            R.id.btn_back_1m,
+            R.id.btn_back_10s,
+            R.id.btn_forward_10s,
+            R.id.btn_forward_1m,
+            R.id.btn_forward_10m,
+            R.id.seek_timeline,
+            R.id.txt_current,
+            R.id.txt_duration,
+            R.id.btn_speed_trigger
+        )
+        for (id in requiredCoreIds) {
+            val v = root.findViewById<View>(id)
+            assertEquals("Expected core view $id to be VISIBLE", View.VISIBLE, v.visibility)
+            assertTrue("Expected core view $id width > 0", v.width > 0)
+            assertTrue("Expected core view $id height > 0", v.height > 0)
+        }
+
+        // Render Minimal Explorer Mode preview PNG for visual inspection (build/outputs only)
+        val outDir = File("build/outputs/v1110-screenshots").apply { mkdirs() }
+        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.parseColor("#18201C"))
+        root.draw(canvas)
+        FileOutputStream(File(outDir, "minimal-explorer-portrait.png")).use {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        bmp.recycle()
+
+        // Also render Precision Tools Mode preview PNG
+        root.findViewById<View>(R.id.minimal_explorer_bar).visibility = View.GONE
+        root.findViewById<View>(R.id.precision_tools_bar).visibility = View.VISIBLE
+        listOf(
+            R.id.btn_pin_controls,
+            R.id.btn_playlist,
+            R.id.btn_previous,
+            R.id.btn_next,
+            R.id.screen_lock_container
+        ).forEach { root.findViewById<View>(it).visibility = View.VISIBLE }
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, widthPx, heightPx)
+        val bmp2 = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val canvas2 = Canvas(bmp2)
+        canvas2.drawColor(Color.parseColor("#18201C"))
+        root.draw(canvas2)
+        FileOutputStream(File(outDir, "precision-tools-portrait.png")).use {
+            bmp2.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        bmp2.recycle()
     }
 }

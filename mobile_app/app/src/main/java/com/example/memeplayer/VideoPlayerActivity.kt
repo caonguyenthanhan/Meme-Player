@@ -1022,8 +1022,25 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private fun applyExplorerModeUi() {
-        findViewById<View>(R.id.quick_seek_card)?.visibility = if (isMinimalExplorerMode) View.GONE else View.VISIBLE
+        // Core capabilities (Play/Pause, 6 seek buttons ±10s/±1m/±10m, Timeline, Speed) stay VISIBLE in Minimal Explorer Mode.
+        findViewById<View>(R.id.quick_seek_card)?.visibility = View.VISIBLE
         findViewById<View>(R.id.minimal_explorer_bar)?.visibility = if (isMinimalExplorerMode) View.VISIBLE else View.GONE
+
+        val secondaryVis = if (isMinimalExplorerMode) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.btn_pin_controls)?.visibility = secondaryVis
+        findViewById<View>(R.id.btn_playlist)?.visibility = secondaryVis
+        findViewById<View>(R.id.btn_previous)?.visibility = secondaryVis
+        findViewById<View>(R.id.btn_next)?.visibility = secondaryVis
+        findViewById<View>(R.id.timeline_markers_overlay)?.visibility = secondaryVis
+        if (!isScreenLocked) {
+            findViewById<View>(R.id.screen_lock_container)?.visibility = secondaryVis
+        }
+        if (isMinimalExplorerMode) {
+            findViewById<View>(R.id.playlist_panel)?.visibility = View.GONE
+            if (isPrecisionToolsVisible) {
+                togglePrecisionToolsBar(false)
+            }
+        }
     }
 
     private fun togglePrecisionToolsBar(show: Boolean = !isPrecisionToolsVisible) {
@@ -1072,15 +1089,33 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private fun bindMinimalExplorerBar() {
-        findViewById<View>(R.id.btn_min_back)?.setOnClickListener { seekBy(-10_000); resetAutoHideTimer() }
-        findViewById<View>(R.id.btn_min_forward)?.setOnClickListener { seekBy(10_000); resetAutoHideTimer() }
-        findViewById<View>(R.id.btn_min_next)?.setOnClickListener { playNextVideo(); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_min_random)?.setOnClickListener { playNextRandomDiscoveryVideo(); resetAutoHideTimer() }
         findViewById<View>(R.id.btn_min_random_pos)?.setOnClickListener { jumpToRandomPosition(); resetAutoHideTimer() }
         findViewById<View>(R.id.btn_min_undo)?.setOnClickListener { undoLastSeek(); resetAutoHideTimer() }
-        findViewById<View>(R.id.btn_min_play_pause)?.setOnClickListener {
-            player?.let { p -> if (p.isPlaying) p.pause() else p.play() }
-            resetAutoHideTimer()
+        findViewById<View>(R.id.btn_min_exit)?.setOnClickListener { toggleMinimalExplorerMode(); resetAutoHideTimer() }
+    }
+
+    private fun playNextRandomDiscoveryVideo() {
+        val currentKey = discoverySourceKey
+        if (!currentKey.isNullOrBlank() && !currentKey.startsWith("session:")) {
+            playNextVideo()
+            return
         }
+        val session = currentPlaylistSession
+        if (session != null && session.items.size > 1) {
+            val pool = session.items.map { it.uriString }
+            val key = currentKey?.takeIf { it.startsWith("session:") } ?: "session:${session.title}"
+            val (queue, _) = discoverySessionManager.buildSmartRandomQueue(key, pool)
+            val currentStr = currentVideoUri?.toString()
+            val candidate = queue.firstOrNull { it != currentStr } ?: queue.firstOrNull()
+            if (candidate != null) {
+                discoverySourceKey = key
+                discoveryTotalCount = pool.size
+                switchToVideo(Uri.parse(candidate))
+                return
+            }
+        }
+        playNextVideo()
     }
 
     private fun updateVideoMetaLabel() {
@@ -1414,10 +1449,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     val btnPlayPause = findViewById<FloatingActionButton>(R.id.btn_play_pause)
-                    val btnMinPlay = findViewById<ImageButton>(R.id.btn_min_play_pause)
                     val iconRes = if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play
                     btnPlayPause.setImageDrawable(ContextCompat.getDrawable(this@VideoPlayerActivity, iconRes))
-                    btnMinPlay?.setImageResource(iconRes)
                     if (isPlaying) {
                         exoPlayer.setSeekParameters(SeekParameters.DEFAULT)
                     }
@@ -1931,7 +1964,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         } else {
             "No playlist context"
         }
-        toggleButton.visibility = if (itemCount > 1) View.VISIBLE else View.GONE
+        toggleButton.visibility = if (itemCount > 1 && !isMinimalExplorerMode) View.VISIBLE else View.GONE
         if (itemCount <= 1) {
             findViewById<View>(R.id.playlist_panel).visibility = View.GONE
         }

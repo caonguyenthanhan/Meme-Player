@@ -12,7 +12,7 @@ The format is based on Keep a Changelog, and this project adheres to Semantic Ve
 - **Quick Speed Toggle & Speed Memory:** Nhấn giữ nút tốc độ `1x` (hoặc phím `Q`) để đảo nhanh giữa 2 tốc độ yêu thích; tùy chọn ghi nhớ tốc độ giữa các video trong Cài đặt.
 - **Seek Undo:** Lưu lịch sử các bước nhảy lớn (`SeekHistoryTracker`, tối đa 20 mốc) để quay lại vị trí trước khi tua qua phím `Z` hoặc nút `Undo` trong thanh Precision Tools.
 - **Random Position:** Tự động nhảy vào đoạn an toàn `10%–85%` khi mở video mới (tùy chọn trong Cài đặt) và nhảy tức thì bằng phím `R` hoặc More Menu (`Random Jump`).
-- **Minimal Explorer Mode:** Chế độ khám phá tối giản (`E` / More Menu → `Minimal Mode`) chỉ giữ nút `Random`, `Speed`, `±10s` và `Exit` để lướt nhanh không bị rối mắt.
+- **Minimal Explorer Mode:** Chế độ khám phá tối giản (`E` / More Menu → `Minimal Mode`) ẩn các nút phụ (`Pin`, `Playlist`, `Prev/Next`, `Markers`, `Precision Tools`, `Screen Lock`) nhưng giữ nguyên đầy đủ các năng lực cốt lõi: `Random` (kèm `Jump`, `Undo`, `Exit`), `Speed`, `Play/Pause`, `Timeline` và đủ 6 nút tua `±10s`, `±1m`, `±10m`.
 - **Touch Precision Tools:** Thanh công cụ bật/tắt gọn gàng cho cảm ứng gồm `A–B Loop`, `Frame Stepping` (`<F` / `F>`), `Single Frame Snapshot`, `Hold 2.5x` và `Undo` mà không nhồi thêm nút vào Playback Panel chính.
 - **Canonical Feature Registry & Product Landing Page:** Khởi tạo [`docs/FEATURES.md`](../docs/FEATURES.md), đồng bộ lại `README.md` theo định vị *Personal Video Discovery Engine* kèm ảnh thật của ứng dụng và banner nhận diện Dark/Green.
 
