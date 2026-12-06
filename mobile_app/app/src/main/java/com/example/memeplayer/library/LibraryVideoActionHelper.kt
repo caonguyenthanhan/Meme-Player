@@ -29,7 +29,10 @@ object LibraryVideoActionHelper {
             }
         }.toTypedArray()
 
-        AlertDialog.Builder(fragment.requireContext())
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(
+            fragment.requireContext(),
+            R.style.ThemeOverlay_MemePlayer_DarkAlertDialog
+        )
             .setTitle(video.name)
             .setItems(options) { _, which ->
                 when (which) {

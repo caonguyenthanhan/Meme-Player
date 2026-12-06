@@ -10,37 +10,39 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
 class DefaultSubtitleSettingsActivity : AppCompatActivity() {
-    
-    private lateinit var sharedPrefs: SharedPreferences
-    
-    // Default settings
+
+    private lateinit var prefsService: DefaultSubtitlePreferencesService
+
+    // Default settings synced directly with DefaultSubtitlePreferencesService ("default_subtitle_prefs")
     private var defaultTextSize: Float = 18f
     private var defaultTextColor: Int = Color.WHITE
     private var defaultBackgroundColor: Int = Color.BLACK
     private var defaultBackgroundOpacity: Float = 0.7f
     private var defaultFontFamily: String = "default"
     private var defaultEnabled: Boolean = true
-    
+    private var defaultStrokeColor: Int = Color.BLACK
+    private var defaultStrokeWidth: Float = 0f
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_default_subtitle_settings)
-        
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        supportActionBar?.title = "Cài đặt phụ đề mặc định"
-        
-        sharedPrefs = getSharedPreferences("default_subtitle_settings", Context.MODE_PRIVATE)
-        
+
+        prefsService = DefaultSubtitlePreferencesService(this)
+
         loadDefaultSettings()
         setupUI()
     }
-    
+
     private fun loadDefaultSettings() {
-        defaultTextSize = sharedPrefs.getFloat("text_size", 18f)
-        defaultTextColor = sharedPrefs.getInt("text_color", Color.WHITE)
-        defaultBackgroundColor = sharedPrefs.getInt("background_color", Color.BLACK)
-        defaultBackgroundOpacity = sharedPrefs.getFloat("background_opacity", 0.7f)
-        defaultFontFamily = sharedPrefs.getString("font_family", "default") ?: "default"
-        defaultEnabled = sharedPrefs.getBoolean("enabled", true)
+        val current = prefsService.getDefaultSettings()
+        defaultTextSize = current.fontSize
+        defaultTextColor = current.textColor
+        defaultBackgroundColor = current.backgroundColor
+        defaultBackgroundOpacity = current.backgroundOpacity
+        defaultFontFamily = current.fontFamily
+        defaultEnabled = current.enabled
+        defaultStrokeColor = current.strokeColor
+        defaultStrokeWidth = current.strokeWidth
     }
     
     private fun setupUI() {
@@ -107,9 +109,9 @@ class DefaultSubtitleSettingsActivity : AppCompatActivity() {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         spinnerFontFamily.adapter = adapter
         
-        val initialFontIndex = when (defaultFontFamily) {
+        val initialFontIndex = when (defaultFontFamily.trim().lowercase().replace('-', '_')) {
             "serif" -> 1
-            "sans-serif" -> 2
+            "sans_serif" -> 2
             "monospace" -> 3
             else -> 0
         }
@@ -234,62 +236,62 @@ class DefaultSubtitleSettingsActivity : AppCompatActivity() {
     }
     
     private fun saveDefaultSettings() {
-        sharedPrefs.edit().apply {
-            putFloat("text_size", defaultTextSize)
-            putInt("text_color", defaultTextColor)
-            putInt("background_color", defaultBackgroundColor)
-            putFloat("background_opacity", defaultBackgroundOpacity)
-            putString("font_family", defaultFontFamily)
-            putBoolean("enabled", defaultEnabled)
-            apply()
-        }
+        prefsService.saveDefaultSettings(
+            DefaultSubtitlePreferencesService.DefaultSubtitleSettings(
+                enabled = defaultEnabled,
+                fontSize = defaultTextSize,
+                textColor = defaultTextColor,
+                backgroundColor = defaultBackgroundColor,
+                backgroundOpacity = defaultBackgroundOpacity,
+                fontFamily = defaultFontFamily,
+                strokeColor = defaultStrokeColor,
+                strokeWidth = defaultStrokeWidth
+            )
+        )
     }
-    
+
     private fun resetToDefaults() {
-        defaultTextSize = 18f
-        defaultTextColor = Color.WHITE
-        defaultBackgroundColor = Color.BLACK
-        defaultBackgroundOpacity = 0.7f
-        defaultFontFamily = "default"
-        defaultEnabled = true
-        saveDefaultSettings()
+        prefsService.resetToDefaults()
+        loadDefaultSettings()
     }
-    
+
     private fun showColorPicker(title: String, onColorSelected: (Int) -> Unit) {
         val colors = arrayOf(
             Color.WHITE, Color.YELLOW, Color.RED, Color.GREEN, Color.BLUE,
             Color.CYAN, Color.MAGENTA, Color.BLACK, Color.GRAY, Color.LTGRAY
         )
-        
+
         val colorNames = arrayOf(
             "Trắng", "Vàng", "Đỏ", "Xanh lá", "Xanh dương",
             "Xanh lơ", "Tím", "Đen", "Xám", "Xám nhạt"
         )
-        
-        AlertDialog.Builder(this)
+
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_MemePlayer_DarkAlertDialog)
             .setTitle(title)
             .setItems(colorNames) { _, which ->
                 onColorSelected(colors[which])
             }
             .show()
     }
-    
+
     override fun onSupportNavigateUp(): Boolean {
-        onBackPressed()
+        finish()
         return true
     }
-    
+
     companion object {
         fun getDefaultSettings(context: Context): SubtitleSettings {
-            val prefs = context.getSharedPreferences("default_subtitle_settings", Context.MODE_PRIVATE)
+            val saved = DefaultSubtitlePreferencesService(context).getDefaultSettings()
             return SubtitleSettings(
                 subtitlePath = null,
-                fontSize = prefs.getFloat("text_size", 18f),
-                textColor = prefs.getInt("text_color", Color.WHITE),
-                backgroundColor = prefs.getInt("background_color", Color.BLACK),
-                fontStyle = prefs.getString("font_family", "default") ?: "default",
-                opacity = prefs.getFloat("background_opacity", 0.7f),
-                isEnabled = prefs.getBoolean("enabled", true)
+                fontSize = saved.fontSize,
+                textColor = saved.textColor,
+                backgroundColor = saved.backgroundColor,
+                fontStyle = saved.fontFamily,
+                opacity = saved.backgroundOpacity,
+                isEnabled = saved.enabled,
+                strokeColor = saved.strokeColor,
+                strokeWidth = saved.strokeWidth
             )
         }
     }

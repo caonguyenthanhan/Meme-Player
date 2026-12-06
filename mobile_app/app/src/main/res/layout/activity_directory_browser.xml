@@ -33,16 +33,6 @@
                 android:textStyle="bold"
                 android:fontFamily="sans-serif-medium" />
 
-            <ImageButton
-                android:id="@+id/btn_search"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Search"
-                android:padding="12dp"
-                android:src="@drawable/ic_search"
-                app:tint="@color/on_surface_variant" />
-
         </androidx.appcompat.widget.Toolbar>
 
         <!-- Breadcrumb Navigation -->

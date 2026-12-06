@@ -14,98 +14,78 @@
         android:background="@color/surface"
         app:elevation="0dp">
 
-        <androidx.appcompat.widget.Toolbar
-            android:id="@+id/toolbar"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:paddingHorizontal="4dp">
-
-            <ImageButton
-                android:id="@+id/btn_menu"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Menu"
-                android:padding="12dp"
-                android:src="@drawable/ic_home"
-                app:tint="@color/on_surface_variant" />
-
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:text="Meme Player"
-                android:textColor="@color/primary"
-                android:textSize="20sp"
-                android:textStyle="bold"
-                android:fontFamily="sans-serif-medium" />
-
-            <ImageButton
-                android:id="@+id/btn_search"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Search"
-                android:padding="12dp"
-                android:src="@drawable/ic_search"
-                app:tint="@color/on_surface_variant" />
-
-        </androidx.appcompat.widget.Toolbar>
-
-        <!-- Search + Filter Bar -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
+            android:orientation="vertical"
             android:paddingHorizontal="16dp"
-            android:paddingVertical="8dp"
-            android:gravity="center_vertical"
-            android:background="@color/background">
+            android:paddingTop="12dp"
+            android:paddingBottom="10dp">
 
-            <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/til_search"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                app:startIconDrawable="@drawable/ic_search"
-                app:startIconTint="@color/on_surface_variant"
-                app:boxCornerRadiusTopStart="20dp"
-                app:boxCornerRadiusTopEnd="20dp"
-                app:boxCornerRadiusBottomStart="20dp"
-                app:boxCornerRadiusBottomEnd="20dp"
-                app:boxStrokeColor="@color/glass_border"
-                app:boxBackgroundColor="@color/surface_container"
-                app:hintEnabled="false">
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="Meme Player"
+                android:textColor="@color/primary"
+                android:textSize="22sp"
+                android:textStyle="bold" />
 
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/et_search"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:hint="Search library..."
-                    android:textColor="@color/on_surface"
-                    android:textColorHint="@color/on_surface_variant"
-                    android:textSize="14sp"
-                    android:imeOptions="actionSearch"
-                    android:inputType="text" />
-
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <ImageButton
-                android:id="@+id/btn_sort"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_icon_button"
-                android:contentDescription="Sort"
-                android:padding="8dp"
-                android:src="@drawable/ic_time"
-                app:tint="@color/on_surface_variant" />
-
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Explore more. Skip faster. Find what matters."
+                android:textColor="@color/on_surface_variant"
+                android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Tabs: All Videos / Folders -->
+        <!-- Persistent Discovery Primary Actions (always visible regardless of history) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/background"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="8dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_random_play"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Random Play"
+                android:textAllCaps="false"
+                android:textColor="@color/on_primary"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                app:backgroundTint="@color/primary"
+                app:cornerRadius="14dp"
+                app:icon="@drawable/ic_shuffle"
+                app:iconGravity="textStart"
+                app:iconTint="@color/on_primary" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_browse_videos"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Browse Folders"
+                android:textAllCaps="false"
+                android:textColor="@color/on_surface"
+                android:textSize="14sp"
+                app:cornerRadius="14dp"
+                app:strokeColor="@color/outline_variant" />
+        </LinearLayout>
+
+        <!-- Tabs: Recent History / Folders -->
         <LinearLayout
             android:id="@+id/tab_container"
             android:layout_width="match_parent"
@@ -119,7 +99,7 @@
                 android:id="@+id/tab_all_videos"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="All Videos"
+                android:text="Recent"
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:textColor="@color/primary"
@@ -177,18 +157,10 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Recent"
+                        android:text="Continue Watching"
                         android:textSize="18sp"
                         android:textStyle="bold"
                         android:textColor="@color/on_surface" />
-
-                    <TextView
-                        android:id="@+id/tv_see_all_recent"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="See all"
-                        android:textSize="11sp"
-                        android:textColor="@color/primary" />
 
                 </LinearLayout>
 
@@ -308,7 +280,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="All Videos"
+                    android:text="Recently Watched"
                     android:textSize="18sp"
                     android:textStyle="bold"
                     android:textColor="@color/on_surface"
@@ -322,22 +294,22 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:gravity="center"
-                    android:padding="48dp"
+                    android:padding="32dp"
                     android:visibility="gone">
 
                     <ImageView
-                        android:layout_width="64dp"
-                        android:layout_height="64dp"
+                        android:layout_width="56dp"
+                        android:layout_height="56dp"
                         android:src="@drawable/ic_video"
                         app:tint="@color/on_surface_variant"
                         android:alpha="0.4"
-                        android:contentDescription="No videos" />
+                        android:contentDescription="No recent videos" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:text="No videos found"
+                        android:layout_marginTop="12dp"
+                        android:text="No watch history yet"
                         android:textSize="16sp"
                         android:textStyle="bold"
                         android:textColor="@color/on_surface_variant" />
@@ -345,41 +317,12 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:text="Browse a folder to get started"
-                        android:textSize="14sp"
+                        android:layout_marginTop="6dp"
+                        android:text="Tap Random Play or Browse Folders above to explore your videos"
+                        android:textSize="13sp"
                         android:textColor="@color/on_surface_variant"
                         android:alpha="0.7"
                         android:gravity="center" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_browse_videos"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="24dp"
-                        android:text="Browse Videos"
-                        android:textSize="15sp"
-                        android:paddingHorizontal="32dp"
-                        android:paddingVertical="10dp"
-                        app:cornerRadius="20dp"
-                        app:backgroundTint="@color/primary"
-                        android:textColor="@color/on_primary" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_random_play"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:text="Random Play"
-                        android:textSize="15sp"
-                        android:paddingHorizontal="32dp"
-                        android:paddingVertical="10dp"
-                        app:cornerRadius="20dp"
-                        app:icon="@drawable/ic_shuffle"
-                        app:iconTint="@color/primary"
-                        app:strokeColor="@color/primary"
-                        android:textColor="@color/primary" />
 
                 </LinearLayout>
 

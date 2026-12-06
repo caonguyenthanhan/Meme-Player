@@ -320,6 +320,32 @@ class LibraryFragment : Fragment() {
     }
 
     private fun importPlaylistsFromUri(uri: android.net.Uri) {
+        val ctx = context ?: return
+        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(
+            ctx,
+            R.style.ThemeOverlay_MemePlayer_DarkAlertDialog
+        )
+            .setTitle(R.string.library_import_confirm_title)
+            .setMessage(R.string.library_import_confirm_message)
+            .setPositiveButton(R.string.library_import_confirm_action) { _, _ ->
+                executeImportPlaylistsFromUri(uri)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)?.apply {
+            setTextColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.error_action))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(
+                androidx.core.content.ContextCompat.getColor(ctx, R.color.error_surface)
+            )
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE)?.apply {
+            setTextColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.on_surface_variant))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT)
+        }
+    }
+
+    private fun executeImportPlaylistsFromUri(uri: android.net.Uri) {
         viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
                 playlistBackupManager.importFromUri(uri)

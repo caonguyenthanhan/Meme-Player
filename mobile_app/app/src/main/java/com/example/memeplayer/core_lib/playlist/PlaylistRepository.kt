@@ -159,15 +159,20 @@ class PlaylistRepository private constructor(
 
     suspend fun exportJson(): String {
         val playlists = dao.getPlaylistSummaries().mapNotNull { getPlaylist(it.id) }
-        val tags = playlists
-            .flatMap { playlist -> playlist.items.map { it.videoUri } }
-            .distinct()
-            .associateWith { uri -> dao.getTagsForVideo(uri).map(VideoTagEntity::tag) }
+        val allTagEntities = dao.getAllVideoTags()
+        val tags = allTagEntities
+            .groupBy { it.videoUri }
+            .mapValues { (_, entities) -> entities.map(VideoTagEntity::tag).distinct().sorted() }
         return Gson().toJson(PlaylistBackupPayload(playlists, tags))
     }
 
     suspend fun importJson(json: String) {
         val payload = Gson().fromJson(json, PlaylistBackupPayload::class.java)
+            ?: throw IllegalArgumentException("Empty or invalid backup JSON")
+        @Suppress("SENSELESS_COMPARISON")
+        if (payload.playlists == null || payload.tagsByVideo == null) {
+            throw IllegalArgumentException("Backup JSON missing playlists or tagsByVideo")
+        }
         dao.deleteAllPlaylistItems()
         dao.deleteAllVideoTags()
         dao.deleteAllPlaylistSearch()

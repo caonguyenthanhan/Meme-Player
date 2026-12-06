@@ -89,8 +89,14 @@ class VideoAdapter(
             context.startActivity(intent)
         }
 
-        holder.moreButton?.setOnClickListener {
-            onVideoMoreClick?.invoke(video)
+        if (onVideoMoreClick == null) {
+            holder.moreButton?.visibility = View.GONE
+            holder.moreButton?.setOnClickListener(null)
+        } else {
+            holder.moreButton?.visibility = View.VISIBLE
+            holder.moreButton?.setOnClickListener {
+                onVideoMoreClick.invoke(video)
+            }
         }
     }
     

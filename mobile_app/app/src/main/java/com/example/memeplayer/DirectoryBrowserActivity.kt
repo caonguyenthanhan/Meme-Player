@@ -410,6 +410,7 @@ class DirectoryBrowserActivity : AppCompatActivity() {
                     allFiles = items
                     adapter.updateItems(items)
                     updateItemCount(items)
+                    bindMediaFilesActionButtons(items)
                     swipeRefresh.isRefreshing = false
                 }
             } catch (_: kotlinx.coroutines.CancellationException) {
@@ -707,8 +708,8 @@ class DirectoryBrowserActivity : AppCompatActivity() {
             if (allVideos.isEmpty()) {
                 Toast.makeText(this, "Không tìm thấy video nào để phát ngẫu nhiên", Toast.LENGTH_SHORT).show()
             } else {
-                val shuffled = allVideos.shuffled()
-                playVideoEntry(shuffled.first(), node = null, overridePlaylist = shuffled)
+                val sourceKey = node.file?.absolutePath ?: node.key
+                launchSmartRandomEntries(sourceKey, allVideos)
             }
         }
 
@@ -789,7 +790,9 @@ class DirectoryBrowserActivity : AppCompatActivity() {
     private fun startPlayerWithPlaylist(
         item: FileItem,
         playlistEntries: List<PlayerPlaylistEntry>,
-        playlistTitle: String
+        playlistTitle: String,
+        discoverySourceKey: String? = null,
+        discoveryTotalCount: Int = 0
     ) {
         val uri = item.uri ?: item.file?.let(Uri::fromFile)
         if (uri == null) {
@@ -800,9 +803,123 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         val intent = Intent(this, VideoPlayerActivity::class.java).apply {
             data = uri
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (!discoverySourceKey.isNullOrBlank()) {
+                putExtra(VideoPlayerActivity.EXTRA_DISCOVERY_SOURCE_KEY, discoverySourceKey)
+                putExtra(VideoPlayerActivity.EXTRA_DISCOVERY_TOTAL_COUNT, discoveryTotalCount)
+            }
         }
         PlayerPlaylistResolver.attachPlaylist(intent, playlistTitle, playlistEntries)
         startActivity(intent)
+    }
+
+    private fun bindMediaFilesActionButtons(items: List<FileItem>) {
+        val videoItems = items.filter { !it.isDirectory && it.kind == FileItemKind.VideoFile }
+        btnPlayAll.setOnClickListener {
+            val first = videoItems.firstOrNull()
+            if (first == null) {
+                Toast.makeText(this, "Không tìm thấy video để phát", Toast.LENGTH_SHORT).show()
+            } else {
+                val entries = videoItems.mapNotNull { it.toPlayerPlaylistEntry() }
+                startPlayerWithPlaylist(first, entries, "All Device Videos")
+            }
+        }
+        btnPlayRandom.setOnClickListener {
+            if (videoItems.isEmpty()) {
+                Toast.makeText(this, "Không tìm thấy video nào để phát ngẫu nhiên", Toast.LENGTH_SHORT).show()
+            } else {
+                launchSmartRandomFileItems("mediastore_all", videoItems)
+            }
+        }
+    }
+
+    private fun FileItem.toPlayerPlaylistEntry(): PlayerPlaylistEntry? {
+        val uriStr = (uri ?: file?.let(Uri::fromFile))?.toString().orEmpty()
+        if (uriStr.isBlank()) return null
+        val cleanTitle = displayName.lineSequence().firstOrNull()?.removePrefix("🎬 ")?.trim().orEmpty()
+        return PlayerPlaylistEntry(
+            uriString = uriStr,
+            title = cleanTitle.ifBlank { displayName },
+            subtitle = secondaryText.ifBlank { "Device Library" }
+        )
+    }
+
+    private fun launchSmartRandomEntries(
+        sourceKey: String,
+        allVideos: List<DirectoryVideoEntry>,
+        finishAfterLaunch: Boolean = false
+    ) {
+        val byUri = linkedMapOf<String, DirectoryVideoEntry>()
+        allVideos.forEach { entry ->
+            val u = (entry.uri ?: entry.file?.let(Uri::fromFile))?.toString().orEmpty()
+            if (u.isNotBlank() && !byUri.containsKey(u)) byUri[u] = entry
+        }
+        if (byUri.isEmpty()) return
+        val discovery = com.example.memeplayer.core_lib.discovery.DiscoverySessionManager(this)
+        val (orderedUris, progress) = discovery.buildSmartRandomQueue(sourceKey, byUri.keys.toList())
+        val orderedEntries = orderedUris.mapNotNull { byUri[it] }
+        if (orderedEntries.isEmpty()) return
+
+        val first = orderedEntries.first()
+        val videoItem = FileItem(
+            file = first.file,
+            uri = first.uri,
+            displayName = first.name,
+            isDirectory = false,
+            kind = FileItemKind.VideoFile
+        )
+        val playlistEntries = orderedEntries.map { entry ->
+            PlayerPlaylistEntry(
+                uriString = (entry.uri ?: entry.file?.let(Uri::fromFile))?.toString().orEmpty(),
+                title = entry.name.substringBeforeLast('.'),
+                subtitle = entry.relativeDirectoryPath.ifBlank { "Thư mục hiện tại" }
+            )
+        }.filter { it.uriString.isNotBlank() }
+
+        Toast.makeText(
+            this,
+            "Smart Random • ${progress.seenCount}/${progress.totalCount} explored (Cycle ${progress.cycleNumber})",
+            Toast.LENGTH_SHORT
+        ).show()
+        startPlayerWithPlaylist(
+            item = videoItem,
+            playlistEntries = playlistEntries,
+            playlistTitle = "Smart Random",
+            discoverySourceKey = sourceKey,
+            discoveryTotalCount = progress.totalCount
+        )
+        if (finishAfterLaunch) finish()
+    }
+
+    private fun launchSmartRandomFileItems(
+        sourceKey: String,
+        videoItems: List<FileItem>,
+        finishAfterLaunch: Boolean = false
+    ) {
+        val byUri = linkedMapOf<String, FileItem>()
+        videoItems.forEach { item ->
+            val u = (item.uri ?: item.file?.let(Uri::fromFile))?.toString().orEmpty()
+            if (u.isNotBlank() && !byUri.containsKey(u)) byUri[u] = item
+        }
+        if (byUri.isEmpty()) return
+        val discovery = com.example.memeplayer.core_lib.discovery.DiscoverySessionManager(this)
+        val (orderedUris, progress) = discovery.buildSmartRandomQueue(sourceKey, byUri.keys.toList())
+        val orderedItems = orderedUris.mapNotNull { byUri[it] }
+        if (orderedItems.isEmpty()) return
+
+        val playlistEntries = orderedItems.mapNotNull { it.toPlayerPlaylistEntry() }
+        Toast.makeText(
+            this,
+            "Smart Random • ${progress.seenCount}/${progress.totalCount} explored (Cycle ${progress.cycleNumber})",
+            Toast.LENGTH_SHORT
+        ).show()
+        startPlayerWithPlaylist(
+            item = orderedItems.first(),
+            playlistEntries = playlistEntries,
+            playlistTitle = "Smart Random",
+            discoverySourceKey = sourceKey,
+            discoveryTotalCount = progress.totalCount
+        )
+        if (finishAfterLaunch) finish()
     }
 
     private fun DirectoryVideoEntry.toFileItemForNode(node: DirectoryTreeNode): FileItem {
@@ -869,13 +986,14 @@ class DirectoryBrowserActivity : AppCompatActivity() {
                 true
             }
             R.id.action_set_random_folder -> {
-                val localRoot = currentTreeRoot?.file
-                if (isShowingMediaFiles || isShowingDocumentTree || localRoot == null) {
+                val currentNode = currentTreePathKeys.lastOrNull()?.let { currentTreeIndex[it] }
+                val targetDir = currentNode?.file ?: currentTreeRoot?.file
+                if (isShowingMediaFiles || isShowingDocumentTree || targetDir == null) {
                     Toast.makeText(this, "Hãy vào chế độ duyệt thư mục cục bộ để chọn thư mục ngẫu nhiên", Toast.LENGTH_SHORT).show()
                     return true
                 }
-                saveRandomRootPath(localRoot)
-                Toast.makeText(this, "Đã đặt thư mục ngẫu nhiên: ${localRoot.name}", Toast.LENGTH_SHORT).show()
+                saveRandomRootPath(targetDir)
+                Toast.makeText(this, "Đã đặt thư mục ngẫu nhiên: ${targetDir.name}", Toast.LENGTH_SHORT).show()
                 true
             }
             R.id.action_play_random -> {
@@ -935,16 +1053,28 @@ class DirectoryBrowserActivity : AppCompatActivity() {
                 Toast.makeText(this, "Không tìm thấy video nào trong thư mục hiện tại để phát ngẫu nhiên", Toast.LENGTH_SHORT).show()
                 return
             }
-            val shuffled = allVideos.shuffled()
-            playVideoEntry(shuffled.first(), node = null, overridePlaylist = shuffled)
-            finish()
+            val sourceKey = node.file?.absolutePath ?: node.key
+            launchSmartRandomEntries(sourceKey, allVideos, finishAfterLaunch = true)
             return
         }
 
-        // Fallback: sử dụng thư mục cấu hình sẵn
+        // Fallback: sử dụng thư mục cấu hình sẵn, hoặc MediaStore toàn thiết bị nếu chưa đặt
         val root = loadRandomRoot()
         if (root == null) {
-            Toast.makeText(this, "Chưa đặt thư mục ngẫu nhiên. Hãy duyệt đến một thư mục rồi chọn “Đặt làm thư mục ngẫu nhiên”.", Toast.LENGTH_LONG).show()
+            lifecycleScope.launch(Dispatchers.IO) {
+                val mediaItems = queryMediaAndStorageItems().filter { !it.isDirectory && it.kind == FileItemKind.VideoFile }
+                withContext(Dispatchers.Main) {
+                    if (mediaItems.isEmpty()) {
+                        Toast.makeText(
+                            this@DirectoryBrowserActivity,
+                            "Chưa có video để phát ngẫu nhiên. Hãy duyệt thư mục để chọn nguồn.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        launchSmartRandomFileItems("mediastore_all", mediaItems, finishAfterLaunch = true)
+                    }
+                }
+            }
             return
         }
 
@@ -960,10 +1090,7 @@ class DirectoryBrowserActivity : AppCompatActivity() {
                     Toast.makeText(this@DirectoryBrowserActivity, "Không tìm thấy video nào trong thư mục ngẫu nhiên đã đặt", Toast.LENGTH_SHORT).show()
                     return@withContext
                 }
-
-                val shuffled = treeRoot.allVideos.shuffled()
-                playVideoEntry(shuffled.first(), node = null, overridePlaylist = shuffled)
-                finish()
+                launchSmartRandomEntries(root.absolutePath, treeRoot.allVideos, finishAfterLaunch = true)
             }
         }
     }
@@ -976,12 +1103,6 @@ class DirectoryBrowserActivity : AppCompatActivity() {
         getSharedPreferences(PREFS_USB, Context.MODE_PRIVATE).edit()
             .putString(KEY_USB_TREE_URI, uri.toString())
             .apply()
-    }
-
-    private fun getSavedUsbTreeUri(): Uri? {
-        val uriString = getSharedPreferences(PREFS_USB, Context.MODE_PRIVATE)
-            .getString(KEY_USB_TREE_URI, null)
-        return if (uriString != null) Uri.parse(uriString) else null
     }
 
     private fun loadUsbTreeUri(): Uri? {

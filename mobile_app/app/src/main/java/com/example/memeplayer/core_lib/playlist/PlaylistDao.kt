@@ -111,6 +111,9 @@ interface PlaylistDao {
     @Query("SELECT * FROM video_tags WHERE videoUri = :videoUri ORDER BY tag ASC")
     suspend fun getTagsForVideo(videoUri: String): List<VideoTagEntity>
 
+    @Query("SELECT * FROM video_tags ORDER BY videoUri ASC, tag ASC")
+    suspend fun getAllVideoTags(): List<VideoTagEntity>
+
     @Query("SELECT DISTINCT tag FROM video_tags ORDER BY tag ASC")
     suspend fun getAllTags(): List<String>
 

@@ -136,11 +136,32 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var subtitleStrokeWidth: Float = 0f
     private var subtitleDelayMs: Long = 0L
     
-    // Video zoom properties
-    private var videoScaleFactor: Float = 1.0f
-    private val minZoom = 0.1f
-    private val maxZoom = 5.0f
     private lateinit var scaleGestureDetector: ScaleGestureDetector
+    private val holdSpeedController = com.example.memeplayer.player.HoldSpeedController()
+    private val seekHistoryTracker = com.example.memeplayer.player.SeekHistoryTracker()
+    private val discoverySessionManager by lazy { com.example.memeplayer.core_lib.discovery.DiscoverySessionManager(this) }
+    private var discoverySourceKey: String? = null
+    private var discoverySeenCount: Int = 0
+    private var discoveryTotalCount: Int = 0
+    private var pendingRandomStartPosition: Boolean = false
+    private var isMinimalExplorerMode: Boolean = false
+    private var isPrecisionToolsVisible: Boolean = false
+    private var isHoldingCenterZone: Boolean = false
+    private val centerHoldRunnable = Runnable {
+        if (isHoldingCenterZone && !isScreenLocked && !isGifMode) {
+            val p = player ?: return@Runnable
+            val result = holdSpeedController.beginHold(speed) ?: return@Runnable
+            applyPlaybackParameters(result.second, p)
+            val label = when (result.first) {
+                com.example.memeplayer.player.HoldSpeedController.HoldMode.HOLD_TO_SLOW ->
+                    "🐢 Hold to Slow • 1x"
+                com.example.memeplayer.player.HoldSpeedController.HoldMode.HOLD_TO_BOOST ->
+                    "⚡ 2.5x Boost"
+                else -> ""
+            }
+            if (label.isNotEmpty()) playerHudHelper?.show(label, 3000L)
+        }
+    }
     
     // Auto-hide controls properties
     private var autoHideRunnable: Runnable? = null
@@ -207,24 +228,29 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var isHoldingBoostKey: Boolean = false
     private var isCapturingSnapshot: Boolean = false
     private val boostPendingRunnable = Runnable {
-        if (isHoldingBoostKey && !isSpeedBoosted) {
+        if (isHoldingBoostKey && !holdSpeedController.isActive()) {
             val p = player
             if (p != null) {
-                originalPlaybackSpeed = p.playbackParameters.speed
-                applyPlaybackParameters(2.5f, p)
-                isSpeedBoosted = true
-                playerHudHelper?.show("⚡ 2.5x Boost", 3000L)
+                val result = holdSpeedController.beginHold(speed, forceBoost = true)
+                if (result != null) {
+                    originalPlaybackSpeed = holdSpeedController.savedSpeed ?: speed
+                    applyPlaybackParameters(result.second, p)
+                    isSpeedBoosted = true
+                    playerHudHelper?.show("⚡ 2.5x Boost", 3000L)
+                }
             }
         }
     }
-    
-    // PiP mode constants
+
+    // PiP mode & Discovery constants
     companion object {
         private const val ACTION_REWIND = "com.example.memeplayer.REWIND"
         private const val ACTION_PLAY_PAUSE = "com.example.memeplayer.PLAY_PAUSE"
         private const val ACTION_FORWARD = "com.example.memeplayer.FORWARD"
         private const val PLAYLIST_PREFS_NAME = "player_playlist"
         private const val PLAYLIST_AUTOPLAY_KEY = "playlist_autoplay"
+        const val EXTRA_DISCOVERY_SOURCE_KEY = "extra_discovery_source_key"
+        const val EXTRA_DISCOVERY_TOTAL_COUNT = "extra_discovery_total_count"
     }
     
     // PiP broadcast receiver
@@ -236,6 +262,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                     player?.let { p ->
                         if (p.isPlaying) p.pause() else p.play()
                     }
+                    setupPipMode()
                 }
                 ACTION_FORWARD -> seekBy(10_000)
             }
@@ -378,11 +405,18 @@ class VideoPlayerActivity : AppCompatActivity() {
         val videoTitle = findViewById<TextView>(R.id.video_title)
         val displayName = currentVideoName.substringBeforeLast('.').replace('_', ' ')
         videoTitle.text = displayName
-        
-        // Long press on video title to rename
-        videoTitle.setOnLongClickListener {
-            showRenameDialog()
-            true
+
+        discoverySourceKey = intent.getStringExtra(EXTRA_DISCOVERY_SOURCE_KEY)
+        discoveryTotalCount = intent.getIntExtra(EXTRA_DISCOVERY_TOTAL_COUNT, 0)
+        isMinimalExplorerMode = playbackModePreferences.isMinimalExplorerEnabled()
+        if (coldRestoreSnapshot == null && playbackModePreferences.isRememberSpeedEnabled()) {
+            speed = playbackModePreferences.getLastPlaybackSpeed()
+        }
+        if (!discoverySourceKey.isNullOrBlank()) {
+            val prog = discoverySessionManager.markExplored(discoverySourceKey!!, data.toString(), discoveryTotalCount)
+            discoverySeenCount = prog.seenCount
+            discoveryTotalCount = prog.totalCount
+            pendingRandomStartPosition = playbackModePreferences.isRandomStartPositionEnabled()
         }
 
         if (coldRestoreSnapshot != null) {
@@ -434,9 +468,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         // New UI: back button
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
 
-        // New UI: video meta (resolution)
-        val videoMeta = findViewById<TextView>(R.id.video_meta)
-        videoMeta.text = ""
+        // Video meta (resolution & discovery progress)
+        updateVideoMetaLabel()
 
         // Controls - btn_play_pause is now a FloatingActionButton
         val controlsContainer = findViewById<View>(R.id.controls_container)
@@ -586,10 +619,16 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         var longPressActive = false
         var longPressDir = 0
+        var longPressRecordedUndo = false
         val longPressRunnable = object : Runnable {
             override fun run() {
                 if (longPressActive) {
-                    seekBy((longPressDir * 3_000).toLong())
+                    if (!longPressRecordedUndo) {
+                        val cur = player?.currentPosition ?: 0L
+                        seekHistoryTracker.recordSeek(cur, cur + (longPressDir * 3_000L))
+                        longPressRecordedUndo = true
+                    }
+                    seekBy((longPressDir * 3_000).toLong(), recordUndo = false)
                     uiHandler.postDelayed(this, 150)
                 }
             }
@@ -611,16 +650,22 @@ class VideoPlayerActivity : AppCompatActivity() {
         playerRoot.onVerticalGestureMove = { ev ->
             longPressActive = false
             uiHandler.removeCallbacks(longPressRunnable)
+            cancelHoldSpeedOverride(restoreSpeed = true)
             customGestureListener.onVerticalMove(ev)
         }
         playerRoot.onVerticalGestureEnd = {
             longPressActive = false
             uiHandler.removeCallbacks(longPressRunnable)
+            cancelHoldSpeedOverride(restoreSpeed = true)
             customGestureListener.onTouchEnd()
         }
         playerRoot.onPointerReanchor = { rx, ry ->
             customGestureListener.onTouchDownAt(rx, ry)
         }
+
+        val holdTouchSlop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var downGestureX = 0f
+        var downGestureY = 0f
 
         gestureLayer.setOnTouchListener { _, event ->
             if (isScreenLocked || isGifMode) {
@@ -631,15 +676,28 @@ class VideoPlayerActivity : AppCompatActivity() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     wasMultiTouch = false
+                    downGestureX = event.x
+                    downGestureY = event.y
                     customGestureListener.onTouchDown(event)
-                    longPressActive = true
-                    longPressDir = if (event.x < gestureLayer.width / 2f) -1 else 1
-                    uiHandler.postDelayed(longPressRunnable, 600)
+                    if (com.example.memeplayer.player.HoldSpeedController.isCenterHoldZone(event.x, gestureLayer.width)) {
+                        isHoldingCenterZone = true
+                        longPressActive = false
+                        uiHandler.removeCallbacks(longPressRunnable)
+                        uiHandler.removeCallbacks(centerHoldRunnable)
+                        uiHandler.postDelayed(centerHoldRunnable, 250L)
+                    } else {
+                        isHoldingCenterZone = false
+                        longPressActive = true
+                        longPressRecordedUndo = false
+                        longPressDir = if (event.x < gestureLayer.width / 2f) -1 else 1
+                        uiHandler.postDelayed(longPressRunnable, 600)
+                    }
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     wasMultiTouch = true
                     longPressActive = false
                     uiHandler.removeCallbacks(longPressRunnable)
+                    cancelHoldSpeedOverride(restoreSpeed = true)
                     customGestureListener.onTouchEnd()
                 }
                 MotionEvent.ACTION_POINTER_UP -> {
@@ -651,17 +709,30 @@ class VideoPlayerActivity : AppCompatActivity() {
                     }
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!scaleGestureDetector.isInProgress && !wasMultiTouch && event.pointerCount == 1) {
+                    val movedEnough = kotlin.math.abs(event.x - downGestureX) > holdTouchSlop ||
+                        kotlin.math.abs(event.y - downGestureY) > holdTouchSlop
+                    if (movedEnough) {
+                        cancelHoldSpeedOverride(restoreSpeed = true)
+                        longPressActive = false
+                        uiHandler.removeCallbacks(longPressRunnable)
+                    }
+                    if (!scaleGestureDetector.isInProgress && !wasMultiTouch && event.pointerCount == 1 && !holdSpeedController.isActive()) {
                         customGestureListener.onTouchMove(event)
                     }
-                    longPressActive = false
-                    uiHandler.removeCallbacks(longPressRunnable)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasHoldActive = holdSpeedController.isActive()
                     wasMultiTouch = false
                     longPressActive = false
                     uiHandler.removeCallbacks(longPressRunnable)
+                    cancelHoldSpeedOverride(restoreSpeed = true)
                     customGestureListener.onTouchEnd()
+                    if (wasHoldActive) {
+                        val cancelEv = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                        gestureDetector.onTouchEvent(cancelEv)
+                        cancelEv.recycle()
+                        return@setOnTouchListener true
+                    }
                 }
             }
 
@@ -702,13 +773,18 @@ class VideoPlayerActivity : AppCompatActivity() {
         findViewById<View>(R.id.btn_forward_1m).setOnClickListener { seekBy(60_000); resetAutoHideTimer() }
         findViewById<View>(R.id.btn_forward_10m).setOnClickListener { seekBy(600_000); resetAutoHideTimer() }
 
+        val speedTriggerBtn = findViewById<com.google.android.material.button.MaterialButton>(R.id.btn_speed_trigger)
         playbackSpeedController = PlaybackSpeedBottomSheetController(
             activity = this,
-            triggerButton = findViewById(R.id.btn_speed_trigger),
+            triggerButton = speedTriggerBtn,
             initialSpeed = speed,
             initialPreservePitch = preservePitchEnabled,
             onApplySpeed = { newSpeed ->
                 speed = newSpeed.coerceIn(0.5f, 16.0f)
+                playbackModePreferences.setLastPlaybackSpeed(speed)
+                if (kotlin.math.abs(speed - 1.0f) > 0.01f) {
+                    playbackModePreferences.setQuickSpeedB(speed)
+                }
                 applyPlaybackParameters(speed)
             },
             onTogglePreservePitch = { enabled ->
@@ -721,6 +797,15 @@ class VideoPlayerActivity : AppCompatActivity() {
         playbackSpeedController.bind()
         playbackSpeedController.updateSpeed(speed)
         playbackSpeedController.updatePreservePitch(preservePitchEnabled)
+        speedTriggerBtn.setOnLongClickListener {
+            toggleQuickSpeed()
+            resetAutoHideTimer()
+            true
+        }
+
+        bindPrecisionToolsBar()
+        bindMinimalExplorerBar()
+        applyExplorerModeUi()
 
         fun handlePickedSubtitle(uri: Uri) {
             loadSubtitleAsync(uri, showToast = true)
@@ -742,131 +827,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         // Render & timeline loops are lifecycle-managed so background handoff or destroy never stops/leaks them
         startPlayerUiLoops()
 
-        // Global Input Contract & Shortcuts
-        controlsContainer.isFocusableInTouchMode = true
-        controlsContainer.requestFocus()
-        controlsContainer.setOnKeyListener { _, keyCode, event ->
-            // Prevent handling shortcuts if focus is inside an editable text field
-            val currentFocusedView = currentFocus
-            if (currentFocusedView is android.widget.EditText) {
-                return@setOnKeyListener false
-            }
-
-            val isAltPressed = event.isAltPressed
-            val isActionDown = event.action == android.view.KeyEvent.ACTION_DOWN
-            val isActionUp = event.action == android.view.KeyEvent.ACTION_UP
-            val isFirstDown = isActionDown && event.repeatCount == 0
-
-            when (keyCode) {
-                android.view.KeyEvent.KEYCODE_P -> {
-                    if (isFirstDown) {
-                        enterPipMode()
-                        return@setOnKeyListener true
-                    }
-                }
-                android.view.KeyEvent.KEYCODE_SPACE -> {
-                    if (isFirstDown) {
-                        val p = player
-                        if (p != null) {
-                            if (p.isPlaying) p.pause() else p.play()
-                        }
-                        return@setOnKeyListener true
-                    }
-                }
-                android.view.KeyEvent.KEYCODE_PERIOD -> {
-                    // Frame Step Forward (.)
-                    if (isFirstDown) {
-                        stepFrame(forward = true)
-                        return@setOnKeyListener true
-                    }
-                }
-                android.view.KeyEvent.KEYCODE_COMMA -> {
-                    // Frame Step Backward (,)
-                    if (isFirstDown) {
-                        stepFrame(forward = false)
-                        return@setOnKeyListener true
-                    }
-                }
-                android.view.KeyEvent.KEYCODE_LEFT_BRACKET -> {
-                    if (isFirstDown) {
-                        if (isAltPressed) {
-                            // Alt + [: Subtitle Delay -100ms
-                            adjustSubtitleDelay(-100L)
-                        } else if (event.isCtrlPressed) {
-                            // Ctrl + [: Save Moment
-                            promptSaveActiveMoment()
-                        } else {
-                            // [: Set Loop A
-                            setLoopPointA()
-                        }
-                        return@setOnKeyListener true
-                    }
-                }
-                android.view.KeyEvent.KEYCODE_RIGHT_BRACKET -> {
-                    if (isFirstDown) {
-                        if (isAltPressed) {
-                            // Alt + ]: Subtitle Delay +100ms
-                            adjustSubtitleDelay(100L)
-                        } else {
-                            // ]: Set Loop B
-                            setLoopPointB()
-                        }
-                        return@setOnKeyListener true
-                    }
-                }
-                android.view.KeyEvent.KEYCODE_BACKSLASH -> {
-                    // \: Clear Loop
-                    if (isFirstDown) {
-                        clearLoop()
-                        return@setOnKeyListener true
-                    }
-                }
-                android.view.KeyEvent.KEYCODE_L -> {
-                    // Hold L: Temporary 2.5x Boost
-                    if (isFirstDown) {
-                        isHoldingBoostKey = true
-                        uiHandler.postDelayed(boostPendingRunnable, 250L)
-                        return@setOnKeyListener true
-                    } else if (isActionUp) {
-                        isHoldingBoostKey = false
-                        uiHandler.removeCallbacks(boostPendingRunnable)
-                        if (isSpeedBoosted) {
-                            applyPlaybackParameters(originalPlaybackSpeed)
-                            isSpeedBoosted = false
-                            playerHudHelper?.show("Tốc độ: ${originalPlaybackSpeed}x", 1000L)
-                        }
-                        return@setOnKeyListener true
-                    }
-                }
-                android.view.KeyEvent.KEYCODE_S -> {
-                    // Shift + S: Create 3-Frame Meme | S: Snapshot Frame
-                    if (isFirstDown) {
-                        if (event.isShiftPressed) {
-                            showMemeGridComposerDialog()
-                        } else {
-                            captureFrameSnapshot()
-                        }
-                        return@setOnKeyListener true
-                    }
-                }
-                android.view.KeyEvent.KEYCODE_T -> {
-                    // T: Transcript Drawer
-                    if (isFirstDown) {
-                        showTranscriptDrawer()
-                        return@setOnKeyListener true
-                    }
-                }
-                android.view.KeyEvent.KEYCODE_M -> {
-                    // M: Save Moment
-                    if (isFirstDown) {
-                        promptSaveActiveMoment()
-                        return@setOnKeyListener true
-                    }
-                }
-            }
-            false
-        }
-
+        var scrubStartPosMs = 0L
         timeline.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
@@ -888,7 +849,8 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
                 isTimelineScrubbing = true
-                pendingSeekPositionMs = player?.currentPosition ?: 0L
+                scrubStartPosMs = player?.currentPosition ?: 0L
+                pendingSeekPositionMs = scrubStartPosMs
                 previewContainer.visibility = View.VISIBLE
                 previewTimestamp.text = formatDurationLabel(pendingSeekPositionMs ?: 0L)
                 pendingSeekPositionMs?.let { initialPosition ->
@@ -904,6 +866,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                 val targetPosition = pendingSeekPositionMs
                 isTimelineScrubbing = false
                 if (targetPosition != null) {
+                    seekHistoryTracker.recordSeek(scrubStartPosMs, targetPosition)
+                    player?.setSeekParameters(SeekParameters.DEFAULT)
                     player?.seekTo(targetPosition)
                     txtCurrent.text = formatDurationLabel(targetPosition)
                 }
@@ -916,20 +880,222 @@ class VideoPlayerActivity : AppCompatActivity() {
         // Show controls initially khi video bắt đầu
         showControls()
 
-        // Setup long press cho tiêu đề để đổi tên
-        videoTitle.setOnLongClickListener {
-            showRenameDialog()
-            true
-        }
-
         isPlaybackPipelineInitialized = true
     }
 
-    private fun seekBy(ms: Long) {
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (!isPlaybackPipelineInitialized || isGifMode || isScreenLocked) {
+            return super.dispatchKeyEvent(event)
+        }
+        if (currentFocus is android.widget.EditText) {
+            return super.dispatchKeyEvent(event)
+        }
+        val isActionDown = event.action == android.view.KeyEvent.ACTION_DOWN
+        val isActionUp = event.action == android.view.KeyEvent.ACTION_UP
+        val isFirstDown = isActionDown && event.repeatCount == 0
+
+        when (event.keyCode) {
+            android.view.KeyEvent.KEYCODE_P -> if (isFirstDown) { enterPipMode(); return true }
+            android.view.KeyEvent.KEYCODE_SPACE -> if (isFirstDown) {
+                player?.let { p -> if (p.isPlaying) p.pause() else p.play() }
+                return true
+            }
+            android.view.KeyEvent.KEYCODE_PERIOD -> if (isFirstDown) { stepFrame(forward = true); return true }
+            android.view.KeyEvent.KEYCODE_COMMA -> if (isFirstDown) { stepFrame(forward = false); return true }
+            android.view.KeyEvent.KEYCODE_LEFT_BRACKET -> if (isFirstDown) {
+                when {
+                    event.isAltPressed -> adjustSubtitleDelay(-100L)
+                    event.isCtrlPressed -> promptSaveActiveMoment()
+                    else -> setLoopPointA()
+                }
+                return true
+            }
+            android.view.KeyEvent.KEYCODE_RIGHT_BRACKET -> if (isFirstDown) {
+                if (event.isAltPressed) adjustSubtitleDelay(100L) else setLoopPointB()
+                return true
+            }
+            android.view.KeyEvent.KEYCODE_BACKSLASH -> if (isFirstDown) { clearLoop(); return true }
+            android.view.KeyEvent.KEYCODE_L -> {
+                if (isFirstDown) {
+                    isHoldingBoostKey = true
+                    uiHandler.postDelayed(boostPendingRunnable, 250L)
+                    return true
+                } else if (isActionDown) {
+                    return true
+                } else if (isActionUp) {
+                    isHoldingBoostKey = false
+                    uiHandler.removeCallbacks(boostPendingRunnable)
+                    cancelHoldSpeedOverride(restoreSpeed = true)
+                    return true
+                }
+            }
+            android.view.KeyEvent.KEYCODE_S -> if (isFirstDown) {
+                if (event.isShiftPressed) showMemeGridComposerDialog() else captureFrameSnapshot()
+                return true
+            }
+            android.view.KeyEvent.KEYCODE_T -> if (isFirstDown) { showTranscriptDrawer(); return true }
+            android.view.KeyEvent.KEYCODE_M -> if (isFirstDown) { promptSaveActiveMoment(); return true }
+            android.view.KeyEvent.KEYCODE_Q -> if (isFirstDown) { toggleQuickSpeed(); return true }
+            android.view.KeyEvent.KEYCODE_Z -> if (isFirstDown) { undoLastSeek(); return true }
+            android.view.KeyEvent.KEYCODE_R -> if (isFirstDown) { jumpToRandomPosition(); return true }
+            android.view.KeyEvent.KEYCODE_E -> if (isFirstDown) { toggleMinimalExplorerMode(); return true }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun seekBy(ms: Long, recordUndo: Boolean = true) {
         player?.let { p ->
             val pos = p.currentPosition
-            p.seekTo((pos + ms).coerceAtLeast(0))
+            val dur = p.duration
+            val target = if (dur > 0) (pos + ms).coerceIn(0L, dur) else (pos + ms).coerceAtLeast(0L)
+            if (recordUndo) {
+                seekHistoryTracker.recordSeek(pos, target)
+            }
+            p.setSeekParameters(SeekParameters.DEFAULT)
+            p.seekTo(target)
         }
+    }
+
+    private fun undoLastSeek() {
+        val p = player ?: return
+        val prev = seekHistoryTracker.popUndoPosition()
+        if (prev == null) {
+            playerHudHelper?.show("Không có vị trí trước để hoàn tác")
+            return
+        }
+        p.setSeekParameters(SeekParameters.DEFAULT)
+        p.seekTo(prev)
+        playerHudHelper?.show("↩ Seek Undo [${formatDurationLabel(prev)}]")
+    }
+
+    private fun jumpToRandomPosition(fromStart: Boolean = false) {
+        val p = player ?: return
+        val dur = p.duration
+        val current = if (fromStart) 0L else p.currentPosition
+        val target = com.example.memeplayer.core_lib.discovery.RandomPositionCalculator
+            .computeRandomPosition(dur, current)
+        if (target <= 0L) {
+            if (!fromStart) playerHudHelper?.show("Video quá ngắn để nhảy ngẫu nhiên")
+            return
+        }
+        seekHistoryTracker.recordSeek(current, target)
+        p.setSeekParameters(SeekParameters.DEFAULT)
+        p.seekTo(target)
+        val prefix = if (fromStart) "🎲 Random Start" else "🎲 Random Jump"
+        playerHudHelper?.show("$prefix [${formatDurationLabel(target)}]")
+    }
+
+    private fun toggleQuickSpeed() {
+        val speedA = playbackModePreferences.getQuickSpeedA()
+        val speedB = playbackModePreferences.getQuickSpeedB().takeIf { kotlin.math.abs(it - speedA) > 0.01f } ?: 2.0f
+        val next = com.example.memeplayer.player.HoldSpeedController.toggleQuickSpeed(speed, speedA, speedB)
+        speed = next
+        playbackModePreferences.setLastPlaybackSpeed(speed)
+        applyPlaybackParameters(speed)
+        if (::playbackSpeedController.isInitialized) {
+            playbackSpeedController.updateSpeed(speed)
+        }
+        val label = if (speed % 1f == 0f) String.format(Locale.US, "%.0fx", speed) else String.format(Locale.US, "%.2fx", speed)
+        playerHudHelper?.show("⚡ Speed: $label")
+    }
+
+    private fun cancelHoldSpeedOverride(restoreSpeed: Boolean) {
+        isHoldingCenterZone = false
+        isHoldingBoostKey = false
+        uiHandler.removeCallbacks(centerHoldRunnable)
+        uiHandler.removeCallbacks(boostPendingRunnable)
+        val restore = holdSpeedController.endHold()
+        isSpeedBoosted = false
+        if (restoreSpeed && restore != null) {
+            speed = restore
+            applyPlaybackParameters(restore)
+            val label = if (restore % 1f == 0f) String.format(Locale.US, "%.0fx", restore) else String.format(Locale.US, "%.2fx", restore)
+            playerHudHelper?.show("Speed: $label", 900L)
+        }
+    }
+
+    private fun toggleMinimalExplorerMode() {
+        isMinimalExplorerMode = !isMinimalExplorerMode
+        playbackModePreferences.setMinimalExplorerEnabled(isMinimalExplorerMode)
+        applyExplorerModeUi()
+        playerHudHelper?.show(if (isMinimalExplorerMode) "Minimal Explorer Mode" else "Standard Controls")
+    }
+
+    private fun applyExplorerModeUi() {
+        findViewById<View>(R.id.quick_seek_card)?.visibility = if (isMinimalExplorerMode) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.minimal_explorer_bar)?.visibility = if (isMinimalExplorerMode) View.VISIBLE else View.GONE
+    }
+
+    private fun togglePrecisionToolsBar(show: Boolean = !isPrecisionToolsVisible) {
+        isPrecisionToolsVisible = show
+        findViewById<View>(R.id.precision_tools_bar)?.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun bindPrecisionToolsBar() {
+        findViewById<View>(R.id.btn_tool_loop_a)?.setOnClickListener { setLoopPointA(); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_tool_loop_b)?.setOnClickListener { setLoopPointB(); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_tool_loop_clear)?.setOnClickListener { clearLoop(); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_tool_frame_back)?.setOnClickListener { stepFrame(forward = false); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_tool_frame_fwd)?.setOnClickListener { stepFrame(forward = true); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_tool_snapshot)?.setOnClickListener { captureFrameSnapshot(); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_tool_undo_seek)?.setOnClickListener { undoLastSeek(); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_tool_close)?.setOnClickListener { togglePrecisionToolsBar(false); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_tool_boost)?.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    cancelAutoHide()
+                    val p = player
+                    if (p != null) {
+                        val res = holdSpeedController.beginHold(speed, forceBoost = true)
+                        if (res != null) {
+                            applyPlaybackParameters(res.second, p)
+                            isSpeedBoosted = true
+                            playerHudHelper?.show("⚡ 2.5x Boost", 3000L)
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    cancelHoldSpeedOverride(restoreSpeed = true)
+                    resetAutoHideTimer()
+                    v.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    cancelHoldSpeedOverride(restoreSpeed = true)
+                    resetAutoHideTimer()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun bindMinimalExplorerBar() {
+        findViewById<View>(R.id.btn_min_back)?.setOnClickListener { seekBy(-10_000); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_min_forward)?.setOnClickListener { seekBy(10_000); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_min_next)?.setOnClickListener { playNextVideo(); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_min_random_pos)?.setOnClickListener { jumpToRandomPosition(); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_min_undo)?.setOnClickListener { undoLastSeek(); resetAutoHideTimer() }
+        findViewById<View>(R.id.btn_min_play_pause)?.setOnClickListener {
+            player?.let { p -> if (p.isPlaying) p.pause() else p.play() }
+            resetAutoHideTimer()
+        }
+    }
+
+    private fun updateVideoMetaLabel() {
+        val videoMeta = findViewById<TextView>(R.id.video_meta) ?: return
+        val parts = mutableListOf<String>()
+        val vf = player?.videoFormat
+        if (vf != null && vf.width > 0 && vf.height > 0) {
+            parts.add("${vf.width}x${vf.height}")
+        }
+        val key = discoverySourceKey
+        if (!key.isNullOrBlank() && discoveryTotalCount > 0) {
+            val seen = discoverySeenCount.coerceIn(0, discoveryTotalCount)
+            parts.add("Discovery $seen/$discoveryTotalCount")
+        }
+        videoMeta.text = parts.joinToString(" • ")
     }
     
     private fun toggleControlsVisibility() {
@@ -1124,37 +1290,6 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
     }
     
-    private fun showRenameDialog() {
-        val builder = AlertDialog.Builder(this)
-        builder.setTitle("Đổi tên video")
-        
-        val input = EditText(this)
-        input.setText(currentVideoName)
-        input.selectAll()
-        builder.setView(input)
-        
-        builder.setPositiveButton("OK") { _, _ ->
-            val newName = input.text.toString().trim()
-            if (newName.isNotEmpty() && newName != currentVideoName) {
-                currentVideoName = newName
-                findViewById<TextView>(R.id.video_title).text = newName
-                resetAutoHideTimer()
-            }
-        }
-        
-        builder.setNegativeButton("Hủy") { dialog, _ ->
-            dialog.cancel()
-        }
-        
-        val dialog = builder.create()
-        dialog.show()
-        
-        // Focus on input and show keyboard
-        input.requestFocus()
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
-    }
-
     private fun formatDurationLabel(ms: Long): String {
         val totalSec = (ms / 1000).toInt()
         val hours = totalSec / 3600
@@ -1260,6 +1395,11 @@ class VideoPlayerActivity : AppCompatActivity() {
                         Log.d("PlayerFormat", "video=${exoPlayer.videoFormat?.sampleMimeType} audio=${exoPlayer.audioFormat?.sampleMimeType}")
                         playbackErrorRetryCount = 0
                         bindPreviewIfNeeded()
+                        updateVideoMetaLabel()
+                        if (pendingRandomStartPosition) {
+                            pendingRandomStartPosition = false
+                            jumpToRandomPosition(fromStart = true)
+                        }
                     }
                     if (playbackState == Player.STATE_ENDED) {
                         currentVideoUri?.let { uri ->
@@ -1274,10 +1414,12 @@ class VideoPlayerActivity : AppCompatActivity() {
                 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     val btnPlayPause = findViewById<FloatingActionButton>(R.id.btn_play_pause)
+                    val btnMinPlay = findViewById<ImageButton>(R.id.btn_min_play_pause)
+                    val iconRes = if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play
+                    btnPlayPause.setImageDrawable(ContextCompat.getDrawable(this@VideoPlayerActivity, iconRes))
+                    btnMinPlay?.setImageResource(iconRes)
                     if (isPlaying) {
-                        btnPlayPause.setImageDrawable(ContextCompat.getDrawable(this@VideoPlayerActivity, R.drawable.ic_player_pause))
-                    } else {
-                        btnPlayPause.setImageDrawable(ContextCompat.getDrawable(this@VideoPlayerActivity, R.drawable.ic_player_play))
+                        exoPlayer.setSeekParameters(SeekParameters.DEFAULT)
                     }
                 }
 
@@ -1332,13 +1474,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         currentMemeGridDialog = null
         releaseMemeGridBitmaps()
 
-        // Reset speed boost if activity loses focus or pauses
-        uiHandler.removeCallbacks(boostPendingRunnable)
-        if (isSpeedBoosted) {
-            applyPlaybackParameters(originalPlaybackSpeed)
-            isSpeedBoosted = false
-            isHoldingBoostKey = false
-        }
+        // Reset speed boost / hold-to-slow if activity loses focus or pauses
+        cancelHoldSpeedOverride(restoreSpeed = true)
 
         // Save playback position to history when pausing
         currentVideoUri?.let { uri ->
@@ -1505,7 +1642,15 @@ class VideoPlayerActivity : AppCompatActivity() {
             recreate()
             return
         }
-        if (newUri != currentVideoUri) {
+        val incomingDiscoveryKey = intent.getStringExtra(EXTRA_DISCOVERY_SOURCE_KEY)
+        val incomingDiscoveryTotal = intent.getIntExtra(EXTRA_DISCOVERY_TOTAL_COUNT, 0)
+        discoverySourceKey = incomingDiscoveryKey
+        discoveryTotalCount = incomingDiscoveryTotal
+        discoverySeenCount = 0
+        if (!intent.getStringExtra(PlayerPlaylistResolver.EXTRA_PLAYLIST_JSON).isNullOrBlank() || incomingDiscoveryKey != null) {
+            currentPlaylistSession = null
+        }
+        if (newUri != currentVideoUri || incomingDiscoveryKey != null) {
             switchToVideo(newUri)
         }
     }
@@ -1699,10 +1844,28 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         currentVideoUri = videoUri
         
-        // Reset A-B Loop for new media
+        // Reset A-B Loop, Hold Speed, and Seek Undo stack for new media
+        cancelHoldSpeedOverride(restoreSpeed = false)
+        seekHistoryTracker.clear()
         loopPointA = null
         loopPointB = null
         isLoopActive = false
+        if (!playbackModePreferences.isRememberSpeedEnabled()) {
+            speed = 1.0f
+            if (::playbackSpeedController.isInitialized) {
+                playbackSpeedController.updateSpeed(speed)
+            }
+        }
+        if (!discoverySourceKey.isNullOrBlank()) {
+            val prog = discoverySessionManager.markExplored(discoverySourceKey!!, videoUri.toString(), discoveryTotalCount)
+            discoverySeenCount = prog.seenCount
+            discoveryTotalCount = prog.totalCount
+            pendingRandomStartPosition = playbackModePreferences.isRandomStartPositionEnabled()
+        } else {
+            discoverySeenCount = 0
+            pendingRandomStartPosition = false
+        }
+        updateVideoMetaLabel()
 
         currentTranscriptDialog?.dismiss()
         currentTranscriptDialog = null
@@ -1872,253 +2035,6 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         } catch (_: Exception) {
             null
-        }
-    }
-
-    private fun findNextVideoUri(currentUri: Uri): Uri? {
-        return when (currentUri.scheme?.lowercase(Locale.ROOT)) {
-            "file" -> findNextFromFileUri(currentUri)
-            "content" -> findNextFromMediaStore(currentUri)
-            else -> null
-        }
-    }
-
-    private fun findNextFromFileUri(currentUri: Uri): Uri? {
-        val currentPath = currentUri.path ?: return null
-        val currentFile = java.io.File(currentPath)
-        val parent = currentFile.parentFile ?: return null
-        val siblings = parent.listFiles()
-            ?.filter { RandomVideoPicker.isVideoFile(it) }
-            ?.sortedBy { it.name.lowercase(Locale.ROOT) }
-            ?: return null
-
-        if (siblings.size <= 1) return null
-
-        val index = siblings.indexOfFirst { it.absolutePath == currentFile.absolutePath }
-        if (index < 0) return null
-        val next = siblings[(index + 1) % siblings.size]
-        return Uri.fromFile(next)
-    }
-
-    private data class MediaStoreVideoInfo(
-        val id: Long,
-        val displayName: String?,
-        val dataPath: String?,
-        val relativePath: String?,
-        val bucketId: String?,
-        val collection: Uri
-    )
-
-    private fun findNextFromMediaStore(currentUri: Uri): Uri? {
-        val currentInfo = queryMediaStoreVideoInfo(currentUri) ?: return null
-
-        val selection: String
-        val selectionArgs: Array<String>
-
-        val bucketId = currentInfo.bucketId?.takeIf { it.isNotBlank() }
-        val relativePath = currentInfo.relativePath?.takeIf { it.isNotBlank() }
-        val parentDir = currentInfo.dataPath?.substringBeforeLast('/', missingDelimiterValue = "")
-            ?.takeIf { it.isNotBlank() }
-
-        if (bucketId != null) {
-            selection = "${MediaStore.Video.Media.BUCKET_ID} = ?"
-            selectionArgs = arrayOf(bucketId)
-        } else if (relativePath != null) {
-            selection = "${MediaStore.Video.Media.RELATIVE_PATH} = ?"
-            selectionArgs = arrayOf(relativePath)
-        } else if (parentDir != null) {
-            selection = "${MediaStore.Video.Media.DATA} LIKE ? AND ${MediaStore.Video.Media.DATA} NOT LIKE ?"
-            selectionArgs = arrayOf("$parentDir/%", "$parentDir/%/%")
-        } else {
-            return null
-        }
-
-        val projection = arrayOf(
-            MediaStore.Video.Media._ID,
-            MediaStore.Video.Media.DISPLAY_NAME
-        )
-
-        val sortOrder = "${MediaStore.Video.Media.DISPLAY_NAME} ASC"
-
-        val cursor = try {
-            contentResolver.query(
-                currentInfo.collection,
-                projection,
-                selection,
-                selectionArgs,
-                sortOrder
-            )
-        } catch (_: Exception) {
-            null
-        } ?: return null
-
-        cursor.use {
-            val idIndex = it.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-            val nameIndex = it.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-
-            var firstUri: Uri? = null
-            var foundCurrent = false
-
-            while (it.moveToNext()) {
-                val id = it.getLong(idIndex)
-                val name = it.getString(nameIndex)
-                val uri = ContentUris.withAppendedId(currentInfo.collection, id)
-
-                if (firstUri == null) firstUri = uri
-
-                if (foundCurrent) return uri
-
-                if (id == currentInfo.id || (currentInfo.displayName != null && name == currentInfo.displayName)) {
-                    foundCurrent = true
-                }
-            }
-
-            return if (foundCurrent) firstUri else null
-        }
-    }
-
-    private fun findPreviousVideoUri(currentUri: Uri): Uri? {
-        return when (currentUri.scheme?.lowercase(Locale.ROOT)) {
-            "file" -> findPreviousFromFileUri(currentUri)
-            "content" -> findPreviousFromMediaStore(currentUri)
-            else -> null
-        }
-    }
-
-    private fun findPreviousFromFileUri(currentUri: Uri): Uri? {
-        val currentPath = currentUri.path ?: return null
-        val currentFile = java.io.File(currentPath)
-        val parent = currentFile.parentFile ?: return null
-        val siblings = parent.listFiles()
-            ?.filter { RandomVideoPicker.isVideoFile(it) }
-            ?.sortedBy { it.name.lowercase(Locale.ROOT) }
-            ?: return null
-
-        if (siblings.size <= 1) return null
-
-        val index = siblings.indexOfFirst { it.absolutePath == currentFile.absolutePath }
-        if (index < 0) return null
-
-        val prev = siblings[(index - 1 + siblings.size) % siblings.size]
-        return Uri.fromFile(prev)
-    }
-
-    private fun findPreviousFromMediaStore(currentUri: Uri): Uri? {
-        val currentInfo = queryMediaStoreVideoInfo(currentUri) ?: return null
-
-        val selection: String
-        val selectionArgs: Array<String>
-
-        val bucketId = currentInfo.bucketId?.takeIf { it.isNotBlank() }
-        val relativePath = currentInfo.relativePath?.takeIf { it.isNotBlank() }
-        val parentDir = currentInfo.dataPath?.substringBeforeLast('/', missingDelimiterValue = "")
-            ?.takeIf { it.isNotBlank() }
-
-        if (bucketId != null) {
-            selection = "${MediaStore.Video.Media.BUCKET_ID} = ?"
-            selectionArgs = arrayOf(bucketId)
-        } else if (relativePath != null) {
-            selection = "${MediaStore.Video.Media.RELATIVE_PATH} = ?"
-            selectionArgs = arrayOf(relativePath)
-        } else if (parentDir != null) {
-            selection = "${MediaStore.Video.Media.DATA} LIKE ? AND ${MediaStore.Video.Media.DATA} NOT LIKE ?"
-            selectionArgs = arrayOf("$parentDir/%", "$parentDir/%/%")
-        } else {
-            return null
-        }
-
-        val projection = arrayOf(
-            MediaStore.Video.Media._ID,
-            MediaStore.Video.Media.DISPLAY_NAME
-        )
-
-        val sortOrder = "${MediaStore.Video.Media.DISPLAY_NAME} ASC"
-
-        val cursor = try {
-            contentResolver.query(
-                currentInfo.collection,
-                projection,
-                selection,
-                selectionArgs,
-                sortOrder
-            )
-        } catch (_: Exception) {
-            null
-        } ?: return null
-
-        cursor.use {
-            val idIndex = it.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
-            val nameIndex = it.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-
-            var firstUri: Uri? = null
-            var lastUri: Uri? = null
-            var previousUri: Uri? = null
-            var foundCurrent = false
-
-            while (it.moveToNext()) {
-                val id = it.getLong(idIndex)
-                val name = it.getString(nameIndex)
-                val uri = ContentUris.withAppendedId(currentInfo.collection, id)
-
-                if (firstUri == null) firstUri = uri
-                lastUri = uri
-
-                val isCurrent = id == currentInfo.id || (currentInfo.displayName != null && name == currentInfo.displayName)
-                if (isCurrent) {
-                    foundCurrent = true
-                    if (previousUri != null) return previousUri
-                } else if (!foundCurrent) {
-                    previousUri = uri
-                }
-            }
-
-            return if (foundCurrent) lastUri else null
-        }
-    }
-
-    private fun queryMediaStoreVideoInfo(uri: Uri): MediaStoreVideoInfo? {
-        val collection = if (uri.toString().contains("/internal/", ignoreCase = true)) {
-            MediaStore.Video.Media.INTERNAL_CONTENT_URI
-        } else {
-            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        }
-
-        val projection = arrayOf(
-            MediaStore.Video.Media._ID,
-            MediaStore.Video.Media.DISPLAY_NAME,
-            MediaStore.Video.Media.DATA,
-            MediaStore.Video.Media.RELATIVE_PATH,
-            MediaStore.Video.Media.BUCKET_ID
-        )
-
-        val cursor: Cursor = try {
-            contentResolver.query(uri, projection, null, null, null)
-        } catch (_: Exception) {
-            null
-        } ?: return null
-
-        cursor.use {
-            if (!it.moveToFirst()) return null
-            val idIndex = it.getColumnIndex(MediaStore.Video.Media._ID)
-            val nameIndex = it.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
-            val dataIndex = it.getColumnIndex(MediaStore.Video.Media.DATA)
-            val relIndex = it.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
-            val bucketIdIndex = it.getColumnIndex(MediaStore.Video.Media.BUCKET_ID)
-
-            val id = if (idIndex >= 0) it.getLong(idIndex) else return null
-            val name = if (nameIndex >= 0) it.getString(nameIndex) else null
-            val dataPath = if (dataIndex >= 0) it.getString(dataIndex) else null
-            val relativePath = if (relIndex >= 0) it.getString(relIndex) else null
-            val bucketId = if (bucketIdIndex >= 0) it.getString(bucketIdIndex) else null
-
-            return MediaStoreVideoInfo(
-                id = id,
-                displayName = name,
-                dataPath = dataPath,
-                relativePath = relativePath,
-                bucketId = bucketId,
-                collection = collection
-            )
         }
     }
 
@@ -2355,6 +2271,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                         textColor = subtitleTextColor,
                         backgroundColor = subtitleBackgroundColor,
                         backgroundOpacity = subtitleBackgroundOpacity,
+                        fontFamily = subtitleFontFamily,
                         strokeColor = subtitleStrokeColor,
                         strokeWidth = subtitleStrokeWidth
                     )
@@ -2461,46 +2378,79 @@ class VideoPlayerActivity : AppCompatActivity() {
             val actions = mutableListOf<RemoteAction>()
             
             // Rewind action
-            val rewindIntent = Intent(ACTION_REWIND)
+            val rewindIntent = Intent(ACTION_REWIND).setPackage(packageName)
             val rewindPendingIntent = PendingIntent.getBroadcast(this, 0, rewindIntent, PendingIntent.FLAG_IMMUTABLE)
             val rewindIcon = Icon.createWithResource(this, android.R.drawable.ic_media_rew)
             actions.add(RemoteAction(rewindIcon, "Tua lùi", "Tua lùi 10 giây", rewindPendingIntent))
             
             // Play/Pause action
-            val playPauseIntent = Intent(ACTION_PLAY_PAUSE)
+            val playPauseIntent = Intent(ACTION_PLAY_PAUSE).setPackage(packageName)
             val playPausePendingIntent = PendingIntent.getBroadcast(this, 1, playPauseIntent, PendingIntent.FLAG_IMMUTABLE)
             val playPauseIcon = Icon.createWithResource(this, 
                 if (player?.isPlaying == true) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
             actions.add(RemoteAction(playPauseIcon, "Phát/Tạm dừng", "Phát/Tạm dừng video", playPausePendingIntent))
             
             // Forward action
-            val forwardIntent = Intent(ACTION_FORWARD)
+            val forwardIntent = Intent(ACTION_FORWARD).setPackage(packageName)
             val forwardPendingIntent = PendingIntent.getBroadcast(this, 2, forwardIntent, PendingIntent.FLAG_IMMUTABLE)
             val forwardIcon = Icon.createWithResource(this, android.R.drawable.ic_media_ff)
             actions.add(RemoteAction(forwardIcon, "Tua tới", "Tua tới 10 giây", forwardPendingIntent))
             
-            val params = PictureInPictureParams.Builder()
-                .setActions(actions)
-                .setAspectRatio(Rational(16, 9))
-                .build()
+            val params = buildPipParams(actions)
             setPictureInPictureParams(params)
         }
     }
 
+    @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
+    private fun buildPipParams(actions: List<RemoteAction>): PictureInPictureParams {
+        val vf = player?.videoFormat
+        val rawW = when {
+            vf != null && vf.width > 0 && vf.height > 0 -> vf.width
+            playerView.width > 0 && playerView.height > 0 -> playerView.width
+            else -> 16
+        }
+        val rawH = when {
+            vf != null && vf.width > 0 && vf.height > 0 -> vf.height
+            playerView.width > 0 && playerView.height > 0 -> playerView.height
+            else -> 9
+        }
+        val ratio = rawW.toFloat() / rawH.toFloat()
+        val safeAspect = when {
+            ratio < 0.42f -> Rational(42, 100)
+            ratio > 2.39f -> Rational(239, 100)
+            else -> Rational(rawW, rawH)
+        }
+        return PictureInPictureParams.Builder()
+            .setActions(actions)
+            .setAspectRatio(safeAspect)
+            .build()
+    }
+
     private fun enterPipMode() {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
             activeMoreMenuPopup?.dismiss()
             activeMoreMenuPopup = null
-            setupPipMode()
-            val aspect = if (playerView.width > 0 && playerView.height > 0) {
-                Rational(playerView.width, playerView.height)
-            } else {
-                Rational(16, 9)
+            cancelHoldSpeedOverride(restoreSpeed = true)
+            val actions = mutableListOf<RemoteAction>()
+            val rewindPendingIntent = PendingIntent.getBroadcast(this, 0, Intent(ACTION_REWIND).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE)
+            actions.add(RemoteAction(Icon.createWithResource(this, android.R.drawable.ic_media_rew), "Tua lùi", "Tua lùi 10 giây", rewindPendingIntent))
+            val playPausePendingIntent = PendingIntent.getBroadcast(this, 1, Intent(ACTION_PLAY_PAUSE).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE)
+            val playPauseIcon = Icon.createWithResource(
+                this,
+                if (player?.isPlaying == true) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+            )
+            actions.add(RemoteAction(playPauseIcon, "Phát/Tạm dừng", "Phát/Tạm dừng video", playPausePendingIntent))
+            val forwardPendingIntent = PendingIntent.getBroadcast(this, 2, Intent(ACTION_FORWARD).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE)
+            actions.add(RemoteAction(Icon.createWithResource(this, android.R.drawable.ic_media_ff), "Tua tới", "Tua tới 10 giây", forwardPendingIntent))
+            val params = buildPipParams(actions)
+            runCatching {
+                setPictureInPictureParams(params)
+                enterPictureInPictureMode(params)
+            }.onFailure {
+                Toast.makeText(this, "Không thể bật PiP ở trạng thái hiện tại", Toast.LENGTH_SHORT).show()
             }
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(aspect)
-                .build()
-            enterPictureInPictureMode(params)
         } else {
             Toast.makeText(this, "PiP mode không được hỗ trợ trên thiết bị này", Toast.LENGTH_SHORT).show()
         }
@@ -2511,9 +2461,10 @@ class VideoPlayerActivity : AppCompatActivity() {
         if (!isPlaybackPipelineInitialized || isGifMode) return
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             if (isInPictureInPictureMode) {
-                // Hide all UI elements in PiP mode
+                // Hide all UI elements & dimmer scrim in PiP mode
                 cancelAutoHide()
                 findViewById<View>(R.id.controls_container).visibility = View.GONE
+                findViewById<View>(R.id.video_dimmer)?.visibility = View.GONE
                 findViewById<TextView>(R.id.video_title).visibility = View.GONE
                 screenLockOverlay.visibility = View.GONE
                 screenLockHint.visibility = View.GONE
@@ -2521,6 +2472,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 setupPipMode()
             } else {
                 // Show UI elements when exiting PiP mode
+                findViewById<View>(R.id.video_dimmer)?.visibility = View.VISIBLE
                 findViewById<TextView>(R.id.video_title).visibility = View.VISIBLE
                 screenLockButton.visibility = View.VISIBLE
                 if (isScreenLocked) {
@@ -3711,6 +3663,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         bindAction(R.id.menu_action_next) { playNextVideo() }
         bindAction(R.id.menu_action_rotate) { toggleOrientation() }
         bindAction(R.id.menu_action_pip, resetTimer = false) { enterPipMode() }
+        contentView.findViewById<TextView>(R.id.menu_action_minimal_explorer)?.text =
+            if (isMinimalExplorerMode) "${getString(R.string.menu_action_minimal_explorer)} ✓"
+            else getString(R.string.menu_action_minimal_explorer)
+        bindAction(R.id.menu_action_minimal_explorer) { toggleMinimalExplorerMode() }
+        bindAction(R.id.menu_action_precision_tools) { togglePrecisionToolsBar() }
+        bindAction(R.id.menu_action_random_jump) { jumpToRandomPosition() }
+        bindAction(R.id.menu_action_undo_seek) { undoLastSeek() }
+        bindAction(R.id.menu_action_snapshot) { captureFrameSnapshot() }
         bindAction(R.id.menu_action_sub_pick) {
             try {
                 pickSubtitle.launch(arrayOf("application/x-subrip", "text/*", "*/*"))

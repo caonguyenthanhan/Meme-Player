@@ -10,18 +10,23 @@
     <string name="action_search">Tìm kiếm</string>
     <string name="action_about">Về ứng dụng</string>
     
-    <string name="settings_appearance">Giao diện</string>
-    <string name="settings_dark_mode">Chế độ tối</string>
-    <string name="settings_plugins">Plugins</string>
-    <string name="settings_auto_subtitle">Tự động tạo phụ đề</string>
-    <string name="settings_video_enhancer">Nâng cao chất lượng video</string>
-    <string name="settings_audio_enhancer">Nâng cao chất lượng âm thanh</string>
-    <string name="settings_audio_only">Audio only playback</string>
+    <string name="settings_playback_section">Playback &amp; Discovery</string>
+    <string name="settings_auto_subtitle">Auto-load saved subtitles</string>
+    <string name="settings_auto_subtitle_desc">Automatically display saved .srt subtitles when opening a video</string>
+    <string name="settings_video_enhancer">Brightness swipe gesture</string>
+    <string name="settings_video_enhancer_desc">Swipe vertically on the left side to adjust screen brightness</string>
+    <string name="settings_audio_enhancer">Volume swipe gesture</string>
+    <string name="settings_audio_enhancer_desc">Swipe vertically on the right side to adjust volume</string>
+    <string name="settings_audio_only">Audio-only playback</string>
+    <string name="settings_remember_speed">Remember playback speed</string>
+    <string name="settings_remember_speed_desc">Keep your selected speed when switching to the next video</string>
+    <string name="settings_random_start_pos">Start at random position</string>
+    <string name="settings_random_start_pos_desc" formatted="false">Jump to a random point (10%–85%) when exploring videos in Random mode</string>
     <string name="settings_storage">Lưu trữ</string>
-    <string name="settings_clear_cache">Xóa cache</string>
+    <string name="settings_clear_cache">Xóa cache &amp; lịch sử</string>
     <string name="settings_user_guide">Hướng dẫn sử dụng</string>
     <string name="user_guide_title">Hướng dẫn sử dụng Meme Player</string>
-    <string name="user_guide_text">1. Mở video hoặc GIF từ trình quản lý tệp, chọn Meme Player.\n2. Vuốt ngang để tua nhanh/chậm video, vuốt dọc bên trái để chỉnh sáng, bên phải để chỉnh âm lượng.\n3. Dùng thanh thời gian và thumbnail để chọn chính xác khung hình.\n4. Dùng các nút +/- và preset để đổi tốc độ phát, âm lượng sẽ tự cân bằng theo tốc độ.\n5. Bấm \"Chọn phụ đề\" để chọn file .srt, giữ lâu vùng phụ đề để bật/tắt phụ đề.\n6. Vào tab Cài đặt để bật chế độ tối, tự động hiển thị phụ đề, cử chỉ nâng cao video và âm thanh.</string>
+    <string name="user_guide_text">Meme Player — Explore more. Skip faster. Find what matters.\n\n1. RANDOM: Bấm Random Play tại Trang chủ hoặc Shuffle trong Duyệt thư mục (hỗ trợ bộ nhớ trong, thư mục ẩn, thẻ SD/USB) để khám phá không lặp lại trong chu kỳ.\n2. SPEED: Bấm nút 1x để chọn tốc độ 0.5x–16x và bật/tắt Preserve voice pitch. Giữ lâu nút 1x (hoặc phím Q) để chuyển nhanh giữa 2 tốc độ; giữ vùng giữa màn hình khi đang phát nhanh để tạm giảm về 1x (Hold to Slow).\n3. SEEK: Dùng các nút ±10s, ±1m, ±10m, vuốt ngang, chạm đúp ±10s hoặc nhảy vị trí ngẫu nhiên (Random Jump). Bấm Undo Seek (phím Z) để quay lại vị trí trước khi tua.\n4. GESTURES &amp; PIN: Vuốt dọc trái chỉnh sáng, phải chỉnh âm lượng, chụm ngón zoom. Bấm biểu tượng Ghim để giữ bảng điều khiển và ổ khóa để chống chạm nhầm.\n5. TOOLS &amp; MEME: Mở menu ⋮ để bật Minimal Explorer, Precision Tools (A–B Loop, Frame Step, Snapshot), nạp phụ đề .srt, tìm thoại Transcript, lưu Moment hoặc tạo 3-Frame Meme.\n6. CẬP NHẬT &amp; SAO LƯU: Xuất/nhập JSON Playlist &amp; Tags tại Thư viện; kiểm tra bản mới qua GitHub trong Cài đặt.</string>
     <string name="player_speed_sheet_title">Playback Speed</string>
     <string name="player_speed_slower">-0.25x</string>
     <string name="player_speed_reset">1x</string>
@@ -37,6 +42,8 @@
     <string name="stream_paste">Paste</string>
     <string name="stream_history">History</string>
     <string name="stream_history_empty">No stream history yet.</string>
+    <string name="stream_history_clear">Clear history</string>
+    <string name="stream_history_cleared">Stream history cleared.</string>
     <string name="stream_error_cannot_paste">Clipboard does not contain a supported URL.</string>
     <string name="stream_error_open_failed">Unable to open this stream.</string>
     <string name="stream_label_default">Network Stream</string>
@@ -74,6 +81,9 @@
     <string name="library_export_failed">Unable to export playlist backup.</string>
     <string name="library_import_success">Playlist backup restored.</string>
     <string name="library_import_failed">Unable to restore playlist backup.</string>
+    <string name="library_import_confirm_title">Overwrite playlists &amp; tags?</string>
+    <string name="library_import_confirm_message">Importing this backup will replace all existing playlists and video tags on this device. Export a backup first if you want to keep your current library.</string>
+    <string name="library_import_confirm_action">Overwrite &amp; Import</string>
     <string name="library_edit_tags">Edit tags</string>
     <string name="library_edit_playlist">Edit playlist</string>
     <string name="library_edit_playlist_title">Edit %1$s</string>
@@ -159,12 +169,18 @@
 
     <!-- More Menu Groups & Items -->
     <string name="menu_group_playback_view">Playback &amp; Screen</string>
+    <string name="menu_group_discovery_tools">Discovery &amp; Precision</string>
     <string name="menu_group_subtitles">Subtitles &amp; Transcript</string>
     <string name="menu_group_moments_meme">Moments &amp; Meme</string>
     <string name="menu_action_prev">Previous</string>
     <string name="menu_action_next">Next</string>
     <string name="menu_action_rotate">Rotate</string>
     <string name="menu_action_pip">PiP</string>
+    <string name="menu_action_minimal_explorer">Minimal Mode</string>
+    <string name="menu_action_precision_tools">Precision Tools</string>
+    <string name="menu_action_random_jump">Random Jump</string>
+    <string name="menu_action_undo_seek">Undo Seek</string>
+    <string name="menu_action_snapshot">Snapshot</string>
     <string name="menu_action_sub_pick">Pick File</string>
     <string name="menu_action_sub_style">Edit Style</string>
     <string name="menu_action_sub_defaults">Defaults</string>

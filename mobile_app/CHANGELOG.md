@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog, and this project adheres to Semantic Versioning.
 
+## [1.11.0] - 2026-12-06
+
+### Added
+- **Smart Random (Non-Repeating Discovery Engine):** Theo dõi các video đã xem theo từng nguồn/thư mục (`DiscoverySessionManager`), phát ngẫu nhiên không lặp lại trong toàn bộ chu kỳ, hiển thị tiến độ khám phá trên thanh meta của Player và tránh lặp lại ngay video cuối cùng khi sang chu kỳ mới.
+- **Hold to Slow & Hold to Boost:** Nhấn giữ vùng trung tâm 40% màn hình (`≥ 250ms`) để tạm giảm tốc về `1x` khi đang xem `> 1x` (**Hold to Slow**) hoặc tạm tăng tốc `2.5x` khi đang xem `≤ 1x` (**Hold to Boost**), nhả tay để khôi phục chính xác tốc độ cũ mà không kích hoạt nhầm tap.
+- **Quick Speed Toggle & Speed Memory:** Nhấn giữ nút tốc độ `1x` (hoặc phím `Q`) để đảo nhanh giữa 2 tốc độ yêu thích; tùy chọn ghi nhớ tốc độ giữa các video trong Cài đặt.
+- **Seek Undo:** Lưu lịch sử các bước nhảy lớn (`SeekHistoryTracker`, tối đa 20 mốc) để quay lại vị trí trước khi tua qua phím `Z` hoặc nút `Undo` trong thanh Precision Tools.
+- **Random Position:** Tự động nhảy vào đoạn an toàn `10%–85%` khi mở video mới (tùy chọn trong Cài đặt) và nhảy tức thì bằng phím `R` hoặc More Menu (`Random Jump`).
+- **Minimal Explorer Mode:** Chế độ khám phá tối giản (`E` / More Menu → `Minimal Mode`) chỉ giữ nút `Random`, `Speed`, `±10s` và `Exit` để lướt nhanh không bị rối mắt.
+- **Touch Precision Tools:** Thanh công cụ bật/tắt gọn gàng cho cảm ứng gồm `A–B Loop`, `Frame Stepping` (`<F` / `F>`), `Single Frame Snapshot`, `Hold 2.5x` và `Undo` mà không nhồi thêm nút vào Playback Panel chính.
+- **Canonical Feature Registry & Product Landing Page:** Khởi tạo [`docs/FEATURES.md`](../docs/FEATURES.md), đồng bộ lại `README.md` theo định vị *Personal Video Discovery Engine* kèm ảnh thật của ứng dụng và banner nhận diện Dark/Green.
+
+### Changed
+- **Home & Settings Cleanup:** Loại bỏ các nút chết trên thanh trên cùng của Home, bổ sung nút `Random Play` luôn hiển thị và `Browse Folders`; gỡ công tắc Dark Mode vô hiệu (khóa chuẩn Dark Theme); chuẩn hóa nhãn Cài đặt theo đúng hành vi thật (`Auto-load saved subtitles`, `Brightness swipe gesture`, `Volume swipe gesture`, `Remember playback speed`, `Start at random position`) và cập nhật Hướng dẫn sử dụng khớp `v1.11.0`.
+- **Dormant Code Hygiene:** Dọn dẹp mã chết đã xác minh (`MediaStoreHelper.kt`, `top_menu.xml`, shortcut lỗi, ~247 dòng `findNext/PrevVideoUri` cũ, nút giả đổi tên không lưu file) và chuyển Flutter Desktop sang trạng thái *Experimental / Frozen*.
+
+### Fixed
+- **Random Folder & Browser:** Sửa `Set as Random Folder` lưu đúng thư mục con đang mở thay vì thư mục gốc; kết nối đầy đủ `btnPlayAll` và `btnPlayRandom` trong `DirectoryBrowserActivity`.
+- **Home More Menu:** Kết nối thực tế menu 3 chấm trên Home (`Add to Playlist`, `Tags`, `Details`, `Delete Video` có đồng bộ xóa).
+- **Default Subtitle Preferences:** Hợp nhất `DefaultSubtitleSettingsActivity` với `DefaultSubtitlePreferencesService` (`default_subtitle_prefs`), chuẩn hóa `sans-serif` và lưu `fontFamily` khi bật `Save as Default`.
+- **Keyboard Shortcuts & Seek Performance:** Chuyển xử lý phím tắt sang `VideoPlayerActivity.dispatchKeyEvent()` để hoạt động ngay cả khi ẩn controls; khôi phục `SeekParameters.DEFAULT` sau khi dùng Frame Stepping.
+- **Picture-in-Picture (PiP):** Giữ tỷ lệ khung hình video trong biên an toàn `[0.42..2.39]`, gắn `.setPackage(packageName)` cho `RemoteAction` (tương thích Android 14+ `RECEIVER_NOT_EXPORTED`), cập nhật icon Play/Pause trong PiP và ẩn `video_dimmer` khi vào PiP.
+- **Data Integrity:** `exportJson()` bảo toàn cả tag độc lập ngoài playlist; `importJson()` kiểm tra payload hợp lệ trước khi ghi đè và hiển thị cảnh báo Dark Theme xác nhận trước khi Import; chuyển dọn cache `updates/` sang `Dispatchers.IO` và bổ sung `Clear history` cho Stream History.
+
 ## [1.10.1] - 2026-12-06
 
 ### Changed

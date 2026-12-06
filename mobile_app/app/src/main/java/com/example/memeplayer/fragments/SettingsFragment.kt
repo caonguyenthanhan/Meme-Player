@@ -26,12 +26,13 @@ import kotlinx.coroutines.launch
 
 class SettingsFragment : Fragment() {
 
-    private lateinit var darkModeSwitch: Switch
     private lateinit var autoSubtitleSwitch: Switch
     private lateinit var videoEnhancerSwitch: Switch
     private lateinit var audioEnhancerSwitch: Switch
     private lateinit var audioOnlySwitch: Switch
     private lateinit var preservePitchSwitch: Switch
+    private lateinit var rememberSpeedSwitch: Switch
+    private lateinit var randomStartPositionSwitch: Switch
     private lateinit var clearCacheRow: View
     private lateinit var userGuideRow: View
     private lateinit var checkUpdatesRow: View
@@ -53,12 +54,13 @@ class SettingsFragment : Fragment() {
     ): View? {
         val view = inflater.inflate(R.layout.fragment_settings, container, false)
 
-        darkModeSwitch = view.findViewById(R.id.switch_dark_mode)
         autoSubtitleSwitch = view.findViewById(R.id.switch_auto_subtitle)
         videoEnhancerSwitch = view.findViewById(R.id.switch_video_enhancer)
         audioEnhancerSwitch = view.findViewById(R.id.switch_audio_enhancer)
         audioOnlySwitch = view.findViewById(R.id.switch_audio_only)
         preservePitchSwitch = view.findViewById(R.id.switch_preserve_pitch)
+        rememberSpeedSwitch = view.findViewById(R.id.switch_remember_speed)
+        randomStartPositionSwitch = view.findViewById(R.id.switch_random_start_position)
         clearCacheRow = view.findViewById(R.id.row_clear_cache)
         userGuideRow = view.findViewById(R.id.row_user_guide)
         checkUpdatesRow = view.findViewById(R.id.row_check_updates)
@@ -79,23 +81,28 @@ class SettingsFragment : Fragment() {
             val ctx = requireContext().applicationContext
             try {
                 PlaybackHistoryService(ctx).clearHistory()
+                com.example.memeplayer.core_lib.streaming.StreamHistoryService(ctx).clear()
                 LocalDirectoryTreeScanner.invalidateAll()
                 DocumentDirectoryTreeScanner.invalidateAll()
                 Glide.get(ctx).clearMemory()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
+                        java.io.File(ctx.cacheDir, "updates").listFiles()?.forEach { runCatching { it.delete() } }
                         Glide.get(ctx).clearDiskCache()
                     } catch (_: Exception) {
                     }
                 }
-                Toast.makeText(context, "Đã xóa toàn bộ cache và lịch sử xem video", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Đã xóa cache, lịch sử xem và lịch sử stream", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Toast.makeText(context, "Lỗi khi xóa cache: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
 
         userGuideRow.setOnClickListener {
-            androidx.appcompat.app.AlertDialog.Builder(requireContext())
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(
+                requireContext(),
+                R.style.ThemeOverlay_MemePlayer_DarkAlertDialog
+            )
                 .setTitle(R.string.user_guide_title)
                 .setMessage(R.string.user_guide_text)
                 .setPositiveButton(android.R.string.ok, null)
@@ -107,12 +114,13 @@ class SettingsFragment : Fragment() {
         }
 
         val prefs = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
-        darkModeSwitch.isChecked = prefs.getBoolean("darkMode", false)
         autoSubtitleSwitch.isChecked = prefs.getBoolean("autoSubtitle", true)
         videoEnhancerSwitch.isChecked = prefs.getBoolean("videoEnhancer", true)
         audioEnhancerSwitch.isChecked = prefs.getBoolean("audioEnhancer", true)
         audioOnlySwitch.isChecked = playbackModePreferences.isAudioOnlyEnabled()
         preservePitchSwitch.isChecked = playbackModePreferences.isPreservePitchEnabled()
+        rememberSpeedSwitch.isChecked = playbackModePreferences.isRememberSpeedEnabled()
+        randomStartPositionSwitch.isChecked = playbackModePreferences.isRandomStartPositionEnabled()
 
         setupSwitchListeners()
 
@@ -120,16 +128,6 @@ class SettingsFragment : Fragment() {
     }
 
     private fun setupSwitchListeners() {
-        darkModeSwitch.setOnCheckedChangeListener { _, isChecked ->
-            val prefs = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
-            prefs.edit().putBoolean("darkMode", isChecked).apply()
-            AppCompatDelegate.setDefaultNightMode(
-                if (isChecked) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
-            )
-            val message = if (isChecked) "Đã bật chế độ tối" else "Đã tắt chế độ tối"
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        }
-
         autoSubtitleSwitch.setOnCheckedChangeListener { _, isChecked ->
             val prefs = requireContext().getSharedPreferences("settings", Context.MODE_PRIVATE)
             prefs.edit().putBoolean("autoSubtitle", isChecked).apply()
@@ -168,6 +166,18 @@ class SettingsFragment : Fragment() {
             } else {
                 "Cao độ thay đổi theo tốc độ phát"
             }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+
+        rememberSpeedSwitch.setOnCheckedChangeListener { _, isChecked ->
+            playbackModePreferences.setRememberSpeedEnabled(isChecked)
+            val message = if (isChecked) "Sẽ ghi nhớ tốc độ khi chuyển video" else "Mỗi video mới bắt đầu ở 1x"
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+
+        randomStartPositionSwitch.setOnCheckedChangeListener { _, isChecked ->
+            playbackModePreferences.setRandomStartPositionEnabled(isChecked)
+            val message = if (isChecked) "Random sẽ bắt đầu ở vị trí ngẫu nhiên" else "Random bắt đầu từ đầu video"
             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }

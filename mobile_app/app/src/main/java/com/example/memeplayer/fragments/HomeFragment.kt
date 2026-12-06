@@ -10,7 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -22,16 +22,22 @@ import com.example.memeplayer.PlaybackHistoryService
 import com.example.memeplayer.VideoPlayerActivity
 import com.example.memeplayer.R
 import com.example.memeplayer.adapters.VideoAdapter
+import com.example.memeplayer.core_lib.media.VideoDeleteFlowController
+import com.example.memeplayer.core_lib.media.VideoDeleteTarget
 import com.example.memeplayer.core_lib.media.VideoDeletionHelper
+import com.example.memeplayer.core_lib.playlist.PlaylistRepository
 import com.example.memeplayer.core_lib.streaming.StreamHistoryService
 import com.example.memeplayer.core_lib.streaming.StreamUrlValidator
+import com.example.memeplayer.library.LibraryVideoActionHelper
 import com.example.memeplayer.models.Video
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class HomeFragment : Fragment() {
 
@@ -50,6 +56,16 @@ class HomeFragment : Fragment() {
 
     private lateinit var recentAdapter: VideoAdapter
     private lateinit var allVideosAdapter: VideoAdapter
+    private lateinit var playlistRepository: PlaylistRepository
+    private lateinit var deleteFlowController: VideoDeleteFlowController
+
+    private val deleteConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (::deleteFlowController.isInitialized) {
+            deleteFlowController.onConsentResult(result.resultCode)
+        }
+    }
 
     private val recentVideoList = ArrayList<Video>()
     private val allVideoList = ArrayList<Video>()
@@ -74,17 +90,25 @@ class HomeFragment : Fragment() {
         btnStreamHistory = view.findViewById(R.id.btn_stream_history)
         btnStreamPlay = view.findViewById(R.id.btn_stream_play)
         streamHistoryService = StreamHistoryService(requireContext())
+        playlistRepository = PlaylistRepository.getInstance(requireContext())
+        deleteFlowController = VideoDeleteFlowController(
+            context = requireContext(),
+            scope = viewLifecycleOwner.lifecycleScope,
+            consentLauncher = deleteConsentLauncher,
+            onDeleted = { loadRecentVideos() }
+        )
+        deleteFlowController.restoreState(savedInstanceState)
 
         // Recent: horizontal list
         recyclerRecent.layoutManager = LinearLayoutManager(
             context, LinearLayoutManager.HORIZONTAL, false
         )
-        recentAdapter = VideoAdapter(recentVideoList)
+        recentAdapter = VideoAdapter(recentVideoList, onVideoMoreClick = ::showHomeVideoActions)
         recyclerRecent.adapter = recentAdapter
 
-        // All videos: 2-column grid
+        // Recently watched grid: 2-column grid
         recyclerAllVideos.layoutManager = GridLayoutManager(context, 2)
-        allVideosAdapter = VideoAdapter(allVideoList)
+        allVideosAdapter = VideoAdapter(allVideoList, onVideoMoreClick = ::showHomeVideoActions)
         recyclerAllVideos.adapter = allVideosAdapter
 
         // Browse button (inside empty state)
@@ -234,6 +258,34 @@ class HomeFragment : Fragment() {
             }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::deleteFlowController.isInitialized) {
+            deleteFlowController.saveState(outState)
+        }
+    }
+
+    private fun showHomeVideoActions(video: Video) {
+        val canDelete = !StreamUrlValidator.isNetworkUri(video.uri)
+        LibraryVideoActionHelper.showVideoActionsDialog(
+            fragment = this,
+            video = video,
+            playlistRepository = playlistRepository,
+            onLibraryDataChanged = { loadRecentVideos() },
+            onDeleteVideo = if (canDelete) { target ->
+                deleteFlowController.confirmAndDelete(
+                    VideoDeleteTarget(
+                        uri = target.uri,
+                        file = target.path.takeIf { it.isNotBlank() }?.let(::File),
+                        displayName = target.name
+                    )
+                )
+            } else {
+                null
+            }
+        )
+    }
+
     private fun showStreamHistoryDialog() {
         val entries = streamHistoryService.getAll()
         if (entries.isEmpty()) {
@@ -242,13 +294,17 @@ class HomeFragment : Fragment() {
         }
 
         val labels = entries.map { it.label }.toTypedArray()
-        AlertDialog.Builder(requireContext())
+        MaterialAlertDialogBuilder(requireContext(), R.style.ThemeOverlay_MemePlayer_DarkAlertDialog)
             .setTitle(R.string.stream_history)
             .setItems(labels) { _, which ->
                 val entry = entries[which]
                 etStreamUrl.setText(entry.url)
                 etStreamUrl.setSelection(entry.url.length)
                 playStreamFromInput()
+            }
+            .setNeutralButton(R.string.stream_history_clear) { _, _ ->
+                streamHistoryService.clear()
+                Toast.makeText(requireContext(), getString(R.string.stream_history_cleared), Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
