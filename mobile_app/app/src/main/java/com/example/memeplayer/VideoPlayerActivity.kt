@@ -728,7 +728,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                     cancelHoldSpeedOverride(restoreSpeed = true)
                     customGestureListener.onTouchEnd()
                     if (wasHoldActive) {
-                        val cancelEv = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                        val cancelEv = MotionEvent.obtain(event).apply { setAction(MotionEvent.ACTION_CANCEL) }
                         gestureDetector.onTouchEvent(cancelEv)
                         cancelEv.recycle()
                         return@setOnTouchListener true
